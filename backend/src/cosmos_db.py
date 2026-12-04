@@ -792,7 +792,7 @@ class CosmosDBService:
 
     def update_position_buyback_cost(self, symbol: str, position_id: str,
                                       buyback_cost: float) -> dict:
-        """Update the buyback cost on a rolled position."""
+        """Correct buyback cost after a roll or manual buyback closure."""
         doc = self.get_symbol(symbol)
         if doc is None:
             raise ValueError(f"Symbol {symbol} not found")
@@ -800,8 +800,15 @@ class CosmosDBService:
         found = False
         for pos in doc.get("positions", []):
             if pos["position_id"] == position_id:
-                if not pos.get("rolled_to"):
-                    raise ValueError(f"Position {position_id} was not rolled")
+                manually_closed = (
+                    pos.get("status") == "closed"
+                    and pos.get("close_reason") == "manual"
+                )
+                if not pos.get("rolled_to") and not manually_closed:
+                    raise ValueError(
+                        f"Position {position_id} must be rolled or manually closed "
+                        "to edit buyback cost"
+                    )
                 pos["buyback_cost"] = buyback_cost
                 found = True
                 break

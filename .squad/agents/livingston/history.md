@@ -290,3 +290,15 @@
 - Propagated `is_paper` through linkage/report layers in `backend/src/portfolio/option_linkage_service.py`, `backend/web/app.py`, `frontend/src/types/economics.ts`, and `frontend/src/types/portfolio.ts`.
 - Added paper-aware UX in `frontend/src/components/OptionLinkageBadges.tsx`, `MovementDetailDialog.tsx`, `AddPositionForm.tsx`, `AddMovementDialog.tsx`, and `EconomicsOverviewView.tsx`.
 - No intentional spec deviations in backend contract scope; frontend implementation detail choices are recorded in `.squad/decisions/inbox/livingston-paper-positions-impl.md`.
+
+### 2026-12-04 — Buyback corrections after manual closure
+- The detail editor and BFF already forward buyback corrections, but Cosmos
+  incorrectly required `rolled_to`; an ordinary buyback closure persists
+  `status="closed"` and `close_reason="manual"` without creating a roll link.
+- Allow that exact manual-closure shape in addition to the existing roll-link
+  rule. Active, assigned, expired, and unspecified non-rolled closures remain
+  rejected; corrections preserve closure timestamps, source, paper state,
+  contract count, roll ancestry, and unrelated positions.
+- Zero and previously absent/null costs round-trip through persistence and the
+  refreshed detail display. Buyback edits remain position metadata: Economics
+  continues using linked ledger amounts, not the corrected display value.

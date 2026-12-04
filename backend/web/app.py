@@ -4171,7 +4171,7 @@ async def api_update_position_premium(request: Request, symbol: str,
 @app.patch("/api/symbols/{symbol}/positions/{position_id}/buyback_cost")
 async def api_update_position_buyback_cost(request: Request, symbol: str,
                                            position_id: str):
-    """Update buyback cost on a rolled position."""
+    """Correct buyback cost after a roll or manual buyback closure."""
     try:
         cosmos = _get_cosmos(request)
 
