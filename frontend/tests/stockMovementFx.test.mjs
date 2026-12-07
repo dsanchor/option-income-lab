@@ -72,7 +72,7 @@ function dialogModule(h, api) {
     if (id === "@/lib/accountDisplay") return { formatAccountName: () => "Fidelity NetBenefits" };
     if (id.startsWith("@/components/")) return { default: () => null };
     return require(id);
-  }, undefined, "\nexport { BuyForm, SellForm, FxHelper, StockEurSummary };\n");
+  }, undefined, "\nexport { BuyForm, SellForm, OptionForm, FxHelper, StockEurSummary };\n");
 }
 
 function nodes(tree) {
@@ -195,6 +195,101 @@ for (const txnType of ["BUY", "SELL"]) test(`real ${txnType} handlers update pre
     globalThis.document = originalDocument;
   }
 });
+
+for (const txnType of ["BUY", "SELL", "CALL_BUY", "CALL_SELL", "PUT_BUY", "PUT_SELL"]) {
+  test(`${txnType} records identical requests and visibly retains returned duplicate warnings`, async () => {
+    const h = hooks();
+    const requests = [];
+    const warning = {
+      type: "PROBABLE_DUPLICATE",
+      existing_movement_id: "mvt_first",
+      message: "Possible duplicate of previously committed movement mvt_first",
+    };
+    const api = compile("lib/portfolio-api.ts", require, async (url, init) => {
+      if (url === "/api/securities") return { ok: true, json: async () => ({ securities: [] }) };
+      if (url === "/api/portfolio/accounts") return { ok: true, json: async () => ({ accounts: [] }) };
+      requests.push(JSON.parse(init.body));
+      const movement = { id: `mvt_${requests.length}`, warnings: requests.length === 2 ? [warning] : [] };
+      return { ok: true, status: 201, json: async () => movement };
+    });
+    const mod = dialogModule(h, api);
+    const originalDocument = globalThis.document;
+    globalThis.document = { addEventListener() {}, removeEventListener() {} };
+    try {
+      let completed = 0;
+      const props = { onClose() {}, onCreated() { completed++; } };
+      const render = () => h.render(mod.default, props);
+      render();
+      h.flush();
+      await tick();
+      let tree = render();
+      const label = { CALL_BUY: "Call Buy", CALL_SELL: "Call Sell", PUT_BUY: "Put Buy", PUT_SELL: "Put Sell" }[txnType] ??
+        (txnType === "BUY" ? "Buy" : "Sell");
+      nodes(tree).find((n) => n.type === "button" && text(n).startsWith(label)).props.onClick();
+      tree = render();
+      const Form = { BUY: mod.BuyForm, SELL: mod.SellForm }[txnType] ?? mod.OptionForm;
+      nodes(tree).find((n) => n.type === Form).props.onChange({
+        ...base({ currency: "EUR" }), security_id: "XNAS:MSFT", quantity: "1", account_id: "fidelity",
+        gross_amount_usd: "100", gross_eur_amount: "90", commission_eur: "1",
+      });
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await nodes(render()).find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+        tree = render();
+        assert.match(text(tree), /Movement recorded/);
+        const alerts = nodes(tree).filter((n) => n.props?.role === "alert");
+        assert.equal(alerts.length, attempt === 2 ? 1 : 0);
+        if (attempt === 2) {
+          assert.match(text(alerts[0]), /Persistent warnings — saved with this movement/);
+          assert.match(text(render()), /Possible duplicate of previously committed movement mvt_first/);
+          assert.deepEqual(requests[0], requests[1]);
+          assert.equal(nodes(tree).some((n) => n.type === "form"), false);
+        }
+        if (attempt < 3) {
+          nodes(tree).find((n) => n.type === "button" && text(n) === "Add another").props.onClick();
+          assert.doesNotMatch(text(render()), /Possible duplicate|Movement recorded/);
+        }
+      }
+      nodes(tree).find((n) => n.type === "button" && text(n) === "Done").props.onClick();
+      assert.equal(completed, 1);
+      assert.equal(requests.length, 3);
+    } finally {
+      h.unmount();
+      globalThis.document = originalDocument;
+    }
+  });
+}
+
+for (const [status, error] of [[400, "validation_error"], [409, "idempotency_conflict"], [503, "storage_unavailable"]]) {
+  test(`create HTTP ${status} remains an error, never a successful duplicate warning`, async () => {
+    const h = hooks();
+    const api = compile("lib/portfolio-api.ts", require, async (url) => {
+      if (url === "/api/securities") return { ok: true, json: async () => ({ securities: [] }) };
+      if (url === "/api/portfolio/accounts") return { ok: true, json: async () => ({ accounts: [] }) };
+      return { ok: false, status, json: async () => ({ error, detail: `${error}: not recorded` }) };
+    });
+    const mod = dialogModule(h, api);
+    const originalDocument = globalThis.document;
+    globalThis.document = { addEventListener() {}, removeEventListener() {} };
+    try {
+      const props = { onClose() {}, onCreated() { assert.fail("failed creation must not complete"); } };
+      const render = () => h.render(mod.default, props);
+      render();
+      h.flush();
+      await tick();
+      nodes(render()).find((n) => n.type === mod.BuyForm).props.onChange({
+        ...base({ currency: "EUR" }), security_id: "XNAS:MSFT", quantity: "1", account_id: "fidelity",
+      });
+      await nodes(render()).find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+      assert.match(text(render()), new RegExp(`${error}: not recorded`));
+      assert.doesNotMatch(text(render()), /Movement recorded|Persistent warnings/);
+      assert.ok(nodes(render()).find((n) => n.type === "form"));
+    } finally {
+      h.unmount();
+      globalThis.document = originalDocument;
+    }
+  });
+}
 
 test("real correction serialization retains explicit broker EUR/FX overrides", async () => {
   const h = hooks();

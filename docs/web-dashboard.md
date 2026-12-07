@@ -36,6 +36,16 @@
 
 ---
 
+## Manual movement duplicate warnings
+
+Creating a manual movement records a new transaction even when the similarity
+check finds a previously committed movement. A `PROBABLE_DUPLICATE` warning
+identifies that existing movement in the **Movement recorded** screen and is
+saved with the new movement for the movements table and detail view. No duplicate
+acknowledgement or override is required for intentional identical transactions.
+Validation and storage errors still fail the request; import duplicate and
+request-id/idempotency behavior are unchanged.
+
 ## Correcting an option expiration
 
 Expand a position under **Symbol Detail → Options** and use **Expiration → Edit**.

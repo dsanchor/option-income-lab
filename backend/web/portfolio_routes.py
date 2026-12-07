@@ -905,20 +905,6 @@ async def create_movement(request: Request):
     try:
         svc = _get_portfolio_svc(request)
 
-        # Duplicate check before writing
-        duplicate = svc.find_probable_duplicate(
-            security_id=body["security_id"],
-            txn_type=txn_type,
-            trade_date=body["trade_date"],
-            quantity=str(body.get("quantity", "0")),
-            gross_eur=str(body["gross"].get("eur_amount", "0")),
-        )
-        if duplicate:
-            return JSONResponse(
-                {"error": "probable_duplicate", "existing": _clean(duplicate)},
-                status_code=409,
-            )
-
         doc = svc.create_manual_movement(body)
 
         response_doc = _clean(doc)

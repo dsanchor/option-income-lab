@@ -6,6 +6,7 @@ import { createMovement, createTransfer, getFxRate, listAccounts, listSecurities
 import type {
   BrokerAccount,
   ManualMovementRequest,
+  MovementWarning,
   OptionContractType,
   OptionLinkKind,
   OptionTxnType,
@@ -731,6 +732,7 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [warnings, setWarnings] = useState<MovementWarning[]>([]);
 
   // Form states (BUY / SELL / TRANSFER — DIVIDEND handled by CorporateActionForm)
   const [buyForm, setBuyForm] = useState<BuyFormState>({
@@ -784,6 +786,7 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
     e.preventDefault();
     setSaving(true);
     setError(null);
+    setWarnings([]);
 
     try {
       // Helper to build AmountInput — eur_amount = amount when currency is already EUR
@@ -818,7 +821,8 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
           ...stockMovementMoney(buyForm),
           notes: buyForm.notes || undefined,
         };
-        await createMovement(req);
+        const movement = await createMovement(req);
+        setWarnings(movement.warnings ?? []);
 
       } else if (txnType === "SELL") {
         if (!sellForm.security_id || !sellForm.trade_date || !sellForm.quantity || !sellForm.trade_value) {
@@ -834,7 +838,8 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
           ...stockMovementMoney(sellForm),
           notes: sellForm.notes || undefined,
         };
-        await createMovement(req);
+        const movement = await createMovement(req);
+        setWarnings(movement.warnings ?? []);
 
       } else if (isOptionTxnType) {
         const optionLinkKind = OPTION_LINK_KIND_BY_TXN_TYPE[txnType as OptionTxnType];
@@ -875,7 +880,8 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
           option_close_date: optionForm.option_close_date || undefined,
           notes: optionForm.notes.trim() || undefined,
         };
-        await createMovement(req);
+        const movement = await createMovement(req);
+        setWarnings(movement.warnings ?? []);
 
       } else {
         // TRANSFER — uses POST /api/portfolio/transfers, not /movements
@@ -967,6 +973,14 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
               <div className="rounded-[var(--radius)] border border-accent-green/30 bg-accent-green/5 px-4 py-3 text-sm">
                 <p className="font-medium text-accent-green">✓ Movement recorded</p>
               </div>
+              {warnings.length > 0 && (
+                <div role="alert" className="rounded-[var(--radius)] border border-accent-orange/30 bg-accent-orange/5 px-4 py-3 text-sm">
+                  <p className="font-medium text-accent-orange">⚠ Persistent warnings — saved with this movement</p>
+                  {warnings.map((warning, i) => (
+                    <p key={i} className="mt-1 text-text-muted">{warning.message}</p>
+                  ))}
+                </div>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -977,7 +991,7 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setSuccess(false); setError(null); }}
+                  onClick={() => { setSuccess(false); setError(null); setWarnings([]); }}
                   className="rounded-[var(--radius)] border border-border px-4 py-1.5 text-sm text-text-muted hover:bg-bg-hover"
                 >
                   Add another

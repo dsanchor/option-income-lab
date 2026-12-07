@@ -996,6 +996,81 @@ class TestAccountEndpoints:
 
 
 class TestMovementCreationEndpoints:
+    @pytest.mark.parametrize(
+        "txn_type", ["BUY", "SELL", "DIVIDEND", "CALL_SELL", "CALL_BUY", "PUT_SELL", "PUT_BUY"]
+    )
+    def test_identical_movements_persist_separately_with_durable_warning(self, client, txn_type):
+        c, fake = client
+        if txn_type.startswith(("CALL_", "PUT_")):
+            body = _option_body(
+                txn_type=txn_type,
+                option_type="call" if txn_type.startswith("CALL_") else "put",
+                option_link_kind="CLOSE_BUY" if txn_type.endswith("_BUY") else "OPEN_SELL",
+            )
+        else:
+            body = _buy_body(txn_type=txn_type, quantity="0" if txn_type == "DIVIDEND" else "100")
+        body.update(security_id="XNAS:MSFT", account_id="acct_fidelity")
+
+        first = c.post("/api/portfolio/movements", json=body)
+        second = c.post("/api/portfolio/movements", json=body)
+
+        assert first.status_code == second.status_code == 201
+        original, repeated = first.json(), second.json()
+        assert original["id"] != repeated["id"]
+        assert not original.get("warnings")
+        assert repeated["warnings"] == [{
+            "type": "PROBABLE_DUPLICATE",
+            "existing_movement_id": original["id"],
+            "message": f"Possible duplicate of previously committed movement {original['id']}",
+        }]
+        assert repeated["correction_status"] == original["correction_status"] == "ACTIVE"
+        for field in ("gross", "fees", "net", "withholding", "quantity", "account_id"):
+            assert repeated[field] == original[field]
+        assert len(fake.portfolio_container._store) == 2
+        for movement in (original, repeated):
+            stored = c.get(
+                f"/api/portfolio/movements/{movement['id']}",
+                params={"account_id": body["account_id"]},
+            )
+            assert stored.status_code == 200
+            assert stored.json()["movement"] == movement
+        if txn_type == "BUY":
+            holdings = HoldingsService(
+                CosmosPortfolioService(fake.portfolio_container, None, fake.container),
+                CosmosSecuritiesService(fake.container),
+            ).compute_holdings()
+            assert Decimal(holdings["holdings"][0]["total_shares"]) == Decimal(200)
+
+    def test_probable_duplicate_does_not_bypass_business_validation(self, client):
+        c, fake = client
+        body = _option_body(txn_type="CALL_BUY", option_link_kind="CLOSE_BUY")
+        assert c.post("/api/portfolio/movements", json=body).status_code == 201
+        original = dict(fake.portfolio_container._store)
+
+        response = c.post(
+            "/api/portfolio/movements",
+            json={**body, "cost_basis_status": "COMPLETE"},
+        )
+
+        assert response.status_code == 400
+        assert response.json()["error"] == "validation_error"
+        assert "not applicable" in response.json()["detail"]
+        assert fake.portfolio_container._store == original
+
+    def test_probable_duplicate_does_not_hide_storage_failure(self, client):
+        c, fake = client
+        body = _buy_body()
+        assert c.post("/api/portfolio/movements", json=body).status_code == 201
+        original = dict(fake.portfolio_container._store)
+        with patch.object(
+            fake.portfolio_container, "upsert_item", side_effect=RuntimeError("storage unavailable")
+        ):
+            response = c.post("/api/portfolio/movements", json=body)
+
+        assert response.status_code == 503
+        assert "error" in response.json()
+        assert fake.portfolio_container._store == original
+
     def test_create_buy_201(self, client):
         c, _ = client
         resp = c.post("/api/portfolio/movements", json={

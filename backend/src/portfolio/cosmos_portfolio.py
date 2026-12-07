@@ -973,7 +973,7 @@ class CosmosPortfolioService:
         """Create a manual ledger_txn document.
 
         Generates a unique ID (mvt_{uuid4}), sets import_source='manual',
-        computes net, and stores the doc.
+        computes net, and stores the doc with any probable-duplicate warning.
         Raises ValueError for business rule violations.
         """
         self._require_portfolio()
@@ -1064,6 +1064,24 @@ class CosmosPortfolioService:
         for ca_field in ("ca_group_id", "ca_leg_type", "ca_event_type", "ca_group_seq"):
             if data.get(ca_field) is not None:
                 doc[ca_field] = data[ca_field]
+
+        # Similarity is advisory, not transaction identity. Persist the warning
+        # with the new movement just as import preview/commit does.
+        duplicate = self.find_probable_duplicate(
+            security_id=security_id,
+            txn_type=txn_type,
+            trade_date=trade_date,
+            quantity=quantity,
+            gross_eur=str(gross_eur),
+        )
+        if duplicate:
+            doc["warnings"] = [{
+                "type": "PROBABLE_DUPLICATE",
+                "existing_movement_id": duplicate.get("id"),
+                "message": (
+                    f"Possible duplicate of previously committed movement {duplicate.get('id')}"
+                ),
+            }]
 
         created = self.portfolio_container.upsert_item(doc)
 
