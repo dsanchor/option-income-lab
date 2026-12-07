@@ -23,6 +23,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
+import { createRequire } from "node:module";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -315,11 +316,29 @@ describe("MIG — Migration script source contract", () => {
 
 describe("FE — BUY form gross/net semantics", () => {
   const addMovement = src("components/AddMovementDialog.tsx");
+  const require = createRequire(import.meta.url);
+  const ts = require("typescript");
+  function loadHelper(path, dependencies = {}) {
+    const code = ts.transpileModule(src(path), {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    const mod = { exports: {} };
+    new Function("require", "module", "exports", code)(
+      (id) => dependencies[id] ?? require(id), mod, mod.exports,
+    );
+    return mod.exports;
+  }
+  const { stockMovementMoney } = loadHelper("lib/stockMovementFx.ts", {
+    "@/lib/cashDividendFx": loadHelper("lib/cashDividendFx.ts"),
+  });
+  const form = {
+    trade_value: "100", fees: "5", currency: "USD", trade_date: "2026-11-30", fx_rate: "0.9",
+  };
 
   it("FE-1: BUY submit does not add fees into gross before sending", () => {
     // The old incorrect code added fees into gross before calling makeGross.
     // Pattern to reject: (parseFloat(buyForm.trade_value) ... + ... fees ...).toFixed
-    // After the fix, gross must be makeGross(buyForm.trade_value, ...) — trade value only.
+    // Gross is trade value only.
     const addsFeesToGross =
       /makeGross\s*\(\s*\(\s*\(parseFloat\(buyForm\.trade_value\)/.test(addMovement) ||
       /trade_value.*\+.*fees.*toFixed/.test(addMovement);
@@ -330,22 +349,15 @@ describe("FE — BUY form gross/net semantics", () => {
     );
   });
 
-  it("FE-2: BUY submit sends gross = trade_value (bare field, no arithmetic)", () => {
-    // After fix: gross: makeGross(buyForm.trade_value, currency)
-    assert.match(
-      addMovement,
-      /makeGross\s*\(\s*buyForm\.trade_value\s*,\s*currency\s*\)/,
-      "BUY gross must be makeGross(buyForm.trade_value, currency) — no fee addition"
-    );
+  it("FE-2: BUY money payload sends trade value as gross without fees", () => {
+    const { gross } = stockMovementMoney(form);
+    assert.equal(gross.amount, "100");
+    assert.equal(gross.eur_amount, "90.000000");
   });
 
   it("FE-3: BUY fees field is still forwarded separately", () => {
-    // The fees field must still be sent in the request so the server can compute net.
-    // Pattern: fees: buyForm.fees ? makeFeesInput(...)
-    assert.match(
-      addMovement,
-      /fees.*buyForm\.fees.*makeFeesInput/s,
-      "BUY fees must still be forwarded separately so the server can derive net = gross + fees"
-    );
+    const { fees } = stockMovementMoney(form);
+    assert.equal(fees.total, "5");
+    assert.equal(fees.total_eur, "4.500000");
   });
 });

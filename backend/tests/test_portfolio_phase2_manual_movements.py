@@ -25,7 +25,11 @@ GET response shape:
 from __future__ import annotations
 
 import pytest
-from decimal import Decimal
+import json
+import shutil
+import subprocess
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 from azure.cosmos.exceptions import CosmosResourceNotFoundError
 from fastapi.testclient import TestClient
 
@@ -222,6 +226,98 @@ class TestManualBuy:
         resp = c.post("/api/portfolio/movements", json=_buy_body())
         assert resp.status_code == 201
         assert resp.json().get("correction_status") == "ACTIVE"
+
+
+@pytest.mark.parametrize("txn_type", ["BUY", "SELL"])
+@pytest.mark.parametrize("currency,rate,fee", [
+    ("USD", "0.917936479", ""),
+    ("USD", "0.917936479", "0"),
+    ("USD", "0.917936479", "2.50"),
+    ("EUR", "1", "2.50"),
+    ("GBP", "1.17", "2.50"),
+    ("CHF", "1.06", "2.50"),
+])
+def test_frontend_fx_payload_persisted_readback(client, monkeypatch, txn_type, currency, rate, fee):
+    """Run real TS conversion/API serialization through real Python create/read/correction paths."""
+    frontend = Path(__file__).resolve().parents[2] / "frontend"
+    if not shutil.which("node") or not (frontend / "node_modules/typescript").exists():
+        pytest.skip("Cross-module integration requires installed frontend Node/TypeScript dependencies")
+    c, fake = client
+    monkeypatch.setattr(
+        "web.portfolio_routes.get_historical_fx_rate",
+        lambda *args, **kwargs: (rate, "2026-11-27"),
+    )
+    fx_response = c.get("/api/fx/rates", params={
+        "from_currency": currency, "to_currency": "EUR", "date": "2026-11-30",
+    })
+    assert fx_response.status_code == 200
+    stock = {
+        "currency": currency, "trade_date": "2026-11-30",
+        "trade_value": "812.70", "fees": fee, "fx_rate": fx_response.json()["rate"],
+    }
+    script = r"""
+const fs = require("node:fs");
+const ts = require("typescript");
+function compile(path, load = require, fetch) {
+  const code = ts.transpileModule(fs.readFileSync(`src/${path}`, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", "fetch", code)(load, mod, mod.exports, fetch);
+  return mod.exports;
+}
+const cashFx = compile("lib/cashDividendFx.ts");
+const stockFx = compile("lib/stockMovementFx.ts", () => cashFx);
+const api = compile("lib/portfolio-api.ts", require, async (url, init) => {
+  process.stdout.write(init.body);
+  return { ok: true, json: async () => ({}) };
+});
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+api.createMovement({
+  txn_type: input.txn_type, security_id: "XNAS:MSFT", account_id: "fidelity",
+  trade_date: input.stock.trade_date, quantity: "1.6490",
+  ...stockFx.stockMovementMoney(input.stock),
+});
+"""
+    serialized = subprocess.run(
+        ["node", "-e", script], cwd=frontend,
+        input=json.dumps({"txn_type": txn_type, "stock": stock}),
+        text=True, capture_output=True, check=True, timeout=30,
+    )
+    body = json.loads(serialized.stdout)
+    created = c.post("/api/portfolio/movements", json=body)
+    assert created.status_code == 201, created.text
+    doc = created.json()
+    gross_eur = (Decimal("812.70") * Decimal(rate)).quantize(Decimal(".000001"), rounding=ROUND_HALF_UP)
+    fees_eur = (Decimal(fee or "0") * Decimal(rate)).quantize(Decimal(".000001"), rounding=ROUND_HALF_UP)
+    sign = 1 if txn_type == "BUY" else -1
+    expected_net = gross_eur + sign * fees_eur
+    assert Decimal(doc["gross"]["eur_amount"]) == gross_eur
+    assert Decimal(doc["fees"]["total_eur"]) == fees_eur
+    assert Decimal(doc["net"]["eur_amount"]) == expected_net
+    assert Decimal(doc["net"]["amount"]) == Decimal("812.70") + sign * Decimal(fee or "0")
+    assert doc["fx"] == {"rate": rate, "rate_source": "ECB"}
+    read = c.get(f"/api/portfolio/movements/{doc['id']}", params={"account_id": "fidelity"})
+    assert read.status_code == 200
+    assert read.json()["movement"] == doc
+    assert fake.portfolio_container._store[doc["id"]]["net"] == doc["net"]
+    if txn_type == "BUY":
+        from src.portfolio.holdings_service import acquisition_lot_unit_cost
+        assert acquisition_lot_unit_cost(read.json()["movement"]) == expected_net / Decimal("1.6490")
+
+    # Broker-statement EUR overrides are intentional: correction must not re-convert them.
+    corrected = c.post(f"/api/portfolio/movements/{doc['id']}/correct", json={
+        "account_id": "fidelity", "correction_note": "Broker statement EUR override",
+        "gross": {"amount": "812.70", "currency": currency, "eur_amount": "700"},
+        "fees": {"total": fee or "0", "currency": currency, "total_eur": "1.23"},
+        "fx": {"rate": rate, "rate_source": "MANUAL"},
+    })
+    assert corrected.status_code == 200, corrected.text
+    replacement = corrected.json()["replacement"]
+    assert Decimal(replacement["net"]["eur_amount"]) == Decimal("700") + sign * Decimal("1.23")
+    reread = c.get(f"/api/portfolio/movements/{replacement['id']}", params={"account_id": "fidelity"})
+    assert reread.status_code == 200
+    assert reread.json()["movement"] == replacement
 
 
 # ===========================================================================

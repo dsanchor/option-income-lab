@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { X, RefreshCw } from "lucide-react";
 import { createMovement, createTransfer, getFxRate, listAccounts, listSecurities } from "@/lib/portfolio-api";
 import type {
@@ -16,6 +16,9 @@ import type { SecurityMaster } from "@/types/portfolio";
 import CorporateActionForm from "@/components/CorporateActionForm";
 import OptionPositionLinkPicker from "@/components/OptionPositionLinkPicker";
 import { formatAccountName } from "@/lib/accountDisplay";
+import { nativeToEur, validFxContext } from "@/lib/cashDividendFx";
+import { stockMovementMoney, updateStockMovementFx } from "@/lib/stockMovementFx";
+import type { StockFxContext } from "@/lib/stockMovementFx";
 
 const inputCls =
   "w-full rounded-[var(--radius)] border border-border bg-bg-input px-3 py-2 text-sm text-text placeholder:text-text-muted focus:border-accent-blue focus:outline-none";
@@ -54,26 +57,38 @@ const OPTION_TYPE_BY_TXN_TYPE: Record<OptionTxnType, OptionContractType> = {
 interface FxHelperProps {
   currency: string;
   date: string;
+  rate: string;
   onRate: (rate: string) => void;
 }
 
-function FxHelper({ currency, date, onRate }: FxHelperProps) {
+function FxHelper({ currency, date, rate, onRate }: FxHelperProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [rate, setRate] = useState<string | null>(null);
+  const requestId = useRef(0);
+
+  // The helper is keyed by currency/date; obsolete requests cannot update the new context.
+  useEffect(() => () => { requestId.current += 1; }, []);
 
   const fetch = useCallback(async () => {
-    if (!currency || currency === "EUR" || !date) return;
+    if (!validFxContext(currency, date)) return;
+    const id = ++requestId.current;
     setLoading(true);
     setError(null);
     try {
       const result = await getFxRate(currency, "EUR", date);
-      setRate(result.rate);
+      if (id !== requestId.current) return;
+      if (result.from_currency !== currency || result.to_currency !== "EUR" ||
+          !validFxContext(currency, result.date) || result.date > date ||
+          !nativeToEur("1", result.rate)) {
+        throw new Error("Invalid FX observation");
+      }
       onRate(result.rate);
     } catch {
+      if (id !== requestId.current) return;
+      onRate("");
       setError("FX rate unavailable");
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [currency, date, onRate]);
 
@@ -85,7 +100,7 @@ function FxHelper({ currency, date, onRate }: FxHelperProps) {
         <span className="text-accent-green">
           1 {currency} = {rate} EUR
           {" "}
-          <button type="button" onClick={fetch} className="underline hover:text-text" title="Refresh FX rate">
+          <button type="button" onClick={fetch} disabled={loading} className="underline hover:text-text disabled:opacity-40" title="Refresh FX rate">
             <RefreshCw size={10} className="inline" />
           </button>
         </span>
@@ -93,13 +108,43 @@ function FxHelper({ currency, date, onRate }: FxHelperProps) {
         <button
           type="button"
           onClick={fetch}
-          disabled={loading || !date}
+          disabled={loading || !validFxContext(currency, date)}
           className="underline hover:text-text disabled:opacity-40"
         >
           {loading ? "Fetching rate…" : `Get ${currency}/EUR rate`}
         </button>
       )}
       {error && <span className="text-accent-red">{error}</span>}
+    </div>
+  );
+}
+
+function StockEurSummary({ form, txnType }: { form: BuyFormState | SellFormState; txnType: "BUY" | "SELL" }) {
+  if (form.currency === "EUR") return null;
+  let money;
+  try {
+    money = stockMovementMoney(form);
+  } catch {
+    return <p className="sm:col-span-2 text-xs text-text-muted">Fetch a valid FX rate to calculate EUR amounts.</p>;
+  }
+  const gross = Number(money.gross.eur_amount);
+  const fees = Number(money.fees?.total_eur ?? "0");
+  const net = txnType === "BUY" ? gross + fees : gross - fees;
+  const qty = Number(form.quantity);
+  const rows: Array<[string, number]> = [
+    ["Gross EUR (before fees)", gross],
+    ["Fees EUR", fees],
+    [txnType === "BUY" ? "Net EUR (total cost)" : "Net EUR (after fees)", net],
+  ];
+  if (qty > 0) rows.push([txnType === "BUY" ? "All-in cost per share EUR" : "Net per share EUR", net / qty]);
+  return (
+    <div className="sm:col-span-2 rounded-[var(--radius)] border border-border bg-bg-hover/50 px-3 py-2 text-xs text-text-muted space-y-1">
+      {rows.map(([label, amount]) => (
+        <div key={label} className="flex justify-between">
+          <span>{label}</span>
+          <span className="font-mono text-text">EUR {amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -372,7 +417,7 @@ function OptionForm({ txnType, form, onChange, accounts, securities }: OptionFor
 
 interface BuyFormProps {
   form: BuyFormState;
-  onChange: (f: Partial<BuyFormState>) => void;
+  onChange: (f: Partial<BuyFormState>, expectedContext?: StockFxContext) => void;
   accounts: BrokerAccount[];
   securities: SecurityMaster[];
 }
@@ -385,6 +430,7 @@ interface BuyFormState {
   price_per_share: string;
   trade_value: string;   // net consideration (price × qty, excluding fees)
   currency: string;
+  fx_rate: string;
   fees: string;
   notes: string;
 }
@@ -453,7 +499,7 @@ function BuyForm({ form, onChange, accounts, securities }: BuyFormProps) {
         <label className={labelCls}>Currency</label>
         <input type="text" value={form.currency} onChange={(e) => onChange({ currency: e.target.value.toUpperCase() })} maxLength={3} placeholder="EUR" className={inputCls} />
       </div>
-      <FxHelper currency={form.currency} date={form.trade_date} onRate={() => {}} />
+      <FxHelper key={`${form.currency}:${form.trade_date}`} currency={form.currency} date={form.trade_date} rate={form.fx_rate} onRate={(fx_rate) => onChange({ fx_rate }, form)} />
       <div>
         <label className={labelCls}>Fees</label>
         <input type="number" step="any" min="0" value={form.fees} onChange={(e) => onChange({ fees: e.target.value })} placeholder="0.00" className={inputCls} />
@@ -475,6 +521,7 @@ function BuyForm({ form, onChange, accounts, securities }: BuyFormProps) {
               </span>
             </div>
           )}
+          <StockEurSummary form={form} txnType="BUY" />
         </div>
       )}
       <div className="sm:col-span-2">
@@ -495,13 +542,14 @@ interface SellFormState {
   price_per_share: string;
   trade_value: string;   // gross proceeds (before fees); was total_proceeds
   currency: string;
+  fx_rate: string;
   fees: string;
   notes: string;
 }
 
 interface SellFormProps {
   form: SellFormState;
-  onChange: (f: Partial<SellFormState>) => void;
+  onChange: (f: Partial<SellFormState>, expectedContext?: StockFxContext) => void;
   accounts: BrokerAccount[];
   securities: SecurityMaster[];
 }
@@ -553,7 +601,7 @@ function SellForm({ form, onChange, accounts, securities }: SellFormProps) {
           <label className={labelCls}>Currency</label>
           <input type="text" value={form.currency} onChange={(e) => onChange({ currency: e.target.value.toUpperCase() })} maxLength={3} placeholder="EUR" className={inputCls} />
         </div>
-        <FxHelper currency={form.currency} date={form.trade_date} onRate={() => {}} />
+        <FxHelper key={`${form.currency}:${form.trade_date}`} currency={form.currency} date={form.trade_date} rate={form.fx_rate} onRate={(fx_rate) => onChange({ fx_rate }, form)} />
         <div>
           <label className={labelCls}>Fees</label>
           <input type="number" step="any" min="0" value={form.fees} onChange={(e) => onChange({ fees: e.target.value })} placeholder="0.00" className={inputCls} />
@@ -575,6 +623,7 @@ function SellForm({ form, onChange, accounts, securities }: SellFormProps) {
                 </span>
               </div>
             )}
+            <StockEurSummary form={form} txnType="SELL" />
           </div>
         )}
         <div className="sm:col-span-2">
@@ -686,11 +735,11 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
   // Form states (BUY / SELL / TRANSFER — DIVIDEND handled by CorporateActionForm)
   const [buyForm, setBuyForm] = useState<BuyFormState>({
     security_id: "", account_id: "_unassigned", trade_date: "", quantity: "",
-    price_per_share: "", trade_value: "", currency: "EUR", fees: "", notes: "",
+    price_per_share: "", trade_value: "", currency: "EUR", fx_rate: "", fees: "", notes: "",
   });
   const [sellForm, setSellForm] = useState<SellFormState>({
     security_id: "", account_id: "_unassigned", trade_date: "", quantity: "",
-    price_per_share: "", trade_value: "", currency: "EUR", fees: "", notes: "",
+    price_per_share: "", trade_value: "", currency: "EUR", fx_rate: "", fees: "", notes: "",
   });
   const [transferForm, setTransferForm] = useState<TransferFormState>({
     security_id: "", source_account_id: "_unassigned", dest_account_id: "_unassigned",
@@ -737,10 +786,6 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
     setError(null);
 
     try {
-      const currency = txnType === "BUY" ? (buyForm.currency || "EUR")
-        : txnType === "SELL" ? (sellForm.currency || "EUR")
-        : "EUR";
-
       // Helper to build AmountInput — eur_amount = amount when currency is already EUR
       function makeGross(amount: string, curr: string, eurAmount?: string) {
         return {
@@ -770,8 +815,7 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
           trade_date: buyForm.trade_date,
           quantity: buyForm.quantity,
           // gross = trade consideration (price × qty); server derives net = gross + fees.
-          gross: makeGross(buyForm.trade_value, currency),
-          fees: buyForm.fees ? makeFeesInput(buyForm.fees, currency) : undefined,
+          ...stockMovementMoney(buyForm),
           notes: buyForm.notes || undefined,
         };
         await createMovement(req);
@@ -787,8 +831,7 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
           account_id: sellForm.account_id || "_unassigned",
           trade_date: sellForm.trade_date,
           quantity: sellForm.quantity,
-          gross: makeGross(sellForm.trade_value, currency),
-          fees: sellForm.fees ? makeFeesInput(sellForm.fees, currency) : undefined,
+          ...stockMovementMoney(sellForm),
           notes: sellForm.notes || undefined,
         };
         await createMovement(req);
@@ -953,10 +996,10 @@ export default function AddMovementDialog({ onClose, onCreated }: AddMovementDia
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {txnType === "BUY" && (
-                <BuyForm form={buyForm} onChange={(f) => setBuyForm((s) => ({ ...s, ...f }))} accounts={accounts} securities={securities} />
+                <BuyForm form={buyForm} onChange={(f, context) => setBuyForm((s) => updateStockMovementFx(s, f, context))} accounts={accounts} securities={securities} />
               )}
               {txnType === "SELL" && (
-                <SellForm form={sellForm} onChange={(f) => setSellForm((s) => ({ ...s, ...f }))} accounts={accounts} securities={securities} />
+                <SellForm form={sellForm} onChange={(f, context) => setSellForm((s) => updateStockMovementFx(s, f, context))} accounts={accounts} securities={securities} />
               )}
               {isOptionTxnType && (
                 <OptionForm
