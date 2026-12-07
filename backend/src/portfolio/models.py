@@ -64,6 +64,7 @@ class CorrectionStatus(str, Enum):
 
 
 class ImportFormat(str, Enum):
+    movements_v1 = "movements_v1"
     dividends = "dividends"
     purchases = "purchases"
     sales = "sales"

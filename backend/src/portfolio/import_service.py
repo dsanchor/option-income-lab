@@ -61,12 +61,18 @@ def _detect_format(content: bytes) -> str:
     except UnicodeDecodeError:
         text = content.decode("latin-1")
 
+    canonical_header = next(csv.reader(io.StringIO(text), delimiter=";"), [])
+    if canonical_header and canonical_header[0] == "movements_version":
+        return "movements_v1"
+
     from .parsers.common import _detect_delimiter
     delim = _detect_delimiter(text)
     reader = csv.reader(io.StringIO(text.strip()), delimiter=delim)
     for row in reader:
         if row:
             header = [_normalize_header(h) for h in row]
+            if header[0] == "movements_version":
+                return "movements_v1"
             if "fecha de cobro" in header:
                 return "dividends"
             if "fecha compra" in header:
@@ -116,6 +122,24 @@ class ImportService:
         """
         # Detect format
         fmt = format_hint or _detect_format(content)
+        if fmt == "movements_v1":
+            from .movement_csv import parse_movements
+            movements = parse_movements(content)
+            session_id = f"imp_{uuid4().hex}"
+            dates = sorted(m["trade_date"] for m in movements)
+            saved = self.portfolio_svc.create_interchange_session({
+                "id": session_id, "session_id": session_id, "doc_type": "import_session",
+                "state": "PREVIEW_READY", "detected_format": fmt,
+                "questions": [], "warnings": [],
+                "canonical_summary": {
+                    "total_rows": len(movements),
+                    "currencies": sorted({m["gross"]["currency"] for m in movements}),
+                    "date_range": [dates[0], dates[-1]],
+                },
+                "row_count": len(movements), "created_at": _now(), "updated_at": _now(),
+                "ttl": _SESSION_TTL_SECONDS,
+            }, movements)
+            return _build_session_response(saved)
 
         # Parse content
         parsed_rows = _parse_content(content, fmt)
@@ -252,6 +276,15 @@ class ImportService:
         if state in _TERMINAL_STATES:
             raise StateError(f"Session is in terminal state {state}")
 
+        if doc.get("detected_format") == "movements_v1":
+            from .movement_interchange import build_preview
+            result = build_preview(doc, self.portfolio_svc, self.securities_svc)
+            response = _build_preview_response(
+                doc, result["movements"], result["warnings"], result["skipped"],
+            )
+            response["preview"]["blockers"] = result["blockers"]
+            return response
+
         # Check for unresolved entity questions
         pending = _pending_entity_questions(doc)
         if pending:
@@ -281,6 +314,13 @@ class ImportService:
             raise LookupError(f"Session {session_id} not found or expired")
 
         state = doc.get("state", "")
+        if doc.get("detected_format") == "movements_v1":
+            if state == "COMMITTED":
+                return doc["canonical_commit_result"]
+            if state != "PREVIEW_READY":
+                raise StateError(f"Cannot commit from state {state}")
+            from .movement_interchange import commit
+            return commit(doc, self.portfolio_svc, self.securities_svc)
         if state == "COMMITTED":
             raise AlreadyCommittedError()
         if state not in ("PREVIEW_READY", "COMMIT_CONFIRMED"):
@@ -989,6 +1029,12 @@ def _build_session_response(doc: Dict[str, Any]) -> Dict[str, Any]:
             "unresolved_rows": _count_unresolved_rows(doc),
         },
     }
+    if doc.get("detected_format") == "movements_v1":
+        response.pop("currency", None)
+        response.pop("account_id", None)
+        response["staged_summary"] = doc.get("canonical_summary", {
+            "total_rows": doc.get("row_count", 0),
+        })
     return response
 
 

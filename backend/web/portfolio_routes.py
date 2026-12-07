@@ -52,6 +52,8 @@ from src.portfolio.fx_service import (
 )
 from src.portfolio.models import OPTION_TXN_TYPES
 from src.portfolio.share_fmv_service import YahooFmvError
+from src.portfolio.movement_csv import TXN_TYPES, export_movements
+from src.portfolio.movement_interchange import MovementImportConflict
 
 logger = logging.getLogger(__name__)
 
@@ -322,11 +324,11 @@ async def create_import_session(
         return _err("parse_error", "Empty file", 400)
 
     # Validate format_hint
-    valid_formats = {"dividends", "purchases", "sales", "options", None}
+    valid_formats = {"dividends", "purchases", "sales", "options", "movements_v1", None}
     if format_hint not in valid_formats:
         return _err(
             "validation_error",
-            f"format_hint must be one of: dividends, purchases, sales, options",
+            "format_hint must be one of: dividends, purchases, sales, options, movements_v1",
             400,
         )
 
@@ -339,11 +341,12 @@ async def create_import_session(
             account_id=account_id or "_unassigned",
         )
         # Add staged_summary to response per contract
-        session["staged_summary"] = {
-            "total_rows": session.get("row_count", 0),
-            "currencies": [session.get("currency", "EUR")],
-            "date_range": [],
-        }
+        if session.get("detected_format") != "movements_v1":
+            session["staged_summary"] = {
+                "total_rows": session.get("row_count", 0),
+                "currencies": [session.get("currency", "EUR")],
+                "date_range": [],
+            }
         return JSONResponse(session, status_code=201)
     except StorageUnavailableError as exc:
         return _storage_503(str(exc))
@@ -511,6 +514,13 @@ async def commit_session(request: Request, session_id: str):
         return _err("not_found", f"Session {session_id} not found or expired", 404)
     except AlreadyCommittedError:
         return _err("already_committed", "Session already committed", 409)
+    except MovementImportConflict as exc:
+        return JSONResponse(
+            {"error": "movement_import_conflict", "detail": str(exc), "blockers": exc.blockers},
+            status_code=409,
+        )
+    except CorporateActionTransactionError as exc:
+        return _err("movement_group_write_failed", str(exc), 409)
     except StateError as exc:
         return _err("invalid_state", str(exc), 409)
     except UnresolvedQuestionsError as exc:
@@ -530,6 +540,59 @@ async def commit_session(request: Request, session_id: str):
 # ===========================================================================
 # Portfolio — Holdings & Movements
 # ===========================================================================
+
+@router.get("/api/portfolio/movements/export")
+async def export_movement_csv(
+    request: Request,
+    scope: str = Query(default="all"),
+    account_id: Optional[str] = Query(default=None),
+    security_id: Optional[str] = Query(default=None),
+    txn_type: Optional[str] = Query(default=None),
+    option_position_id: Optional[str] = Query(default=None),
+    symbol_query: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None),
+    date_to: Optional[str] = Query(default=None),
+):
+    """Complete active movement interchange, independent of list pagination.
+
+    The JSON envelope carries the complete CSV plus group-completion information;
+    no browser download is initiated until the successful envelope is received.
+    """
+    if scope not in {"all", "filtered"}:
+        return _err("validation_error", "scope must be all or filtered", 400)
+    if txn_type and txn_type not in TXN_TYPES:
+        return _err("validation_error", "Unsupported transaction type", 400)
+    try:
+        from datetime import date
+        for value in (date_from, date_to):
+            if value and date.fromisoformat(value).isoformat() != value:
+                raise ValueError("Dates must be YYYY-MM-DD")
+        if date_from and date_to and date_from > date_to:
+            raise ValueError("From date must not be after To date")
+        svc = _get_portfolio_svc(request)
+        movements = svc.read_interchange_movements()
+        # Match list/search semantics, without serializing list-derived rounded prices.
+        if scope == "filtered" and symbol_query:
+            securities = _get_securities_svc(request).list_securities()
+            names = {s["security_id"]: s.get("company_name", "") for s in securities}
+            for movement in movements:
+                if not movement.get("company_name"):
+                    movement["company_name"] = names.get(movement.get("security_id"), "")
+        filters = {} if scope == "all" else {
+            "account_id": account_id, "security_id": security_id, "txn_type": txn_type,
+            "option_position_id": option_position_id, "symbol_query": symbol_query,
+            "date_from": date_from, "date_to": date_to,
+        }
+        result = await asyncio.to_thread(export_movements, movements, filters=filters)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    except ValueError as exc:
+        return _err("movement_export_invalid", str(exc), 400)
+    except (StorageUnavailableError, RuntimeError) as exc:
+        return _storage_503(str(exc))
+    except Exception as exc:
+        logger.exception("export_movement_csv failed")
+        return _err("movement_export_failed", str(exc), 500)
+
 
 @router.get("/api/portfolio/holdings")
 async def get_holdings(

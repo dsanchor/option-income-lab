@@ -23,6 +23,7 @@ type Phase = "upload" | "questions" | "preview" | "committed";
 
 const FORMAT_OPTIONS: Array<{ value: "" | ImportFormat; label: string }> = [
   { value: "", label: "Auto-detect" },
+  { value: "movements_v1", label: "Movements v1 (all types)" },
   { value: "dividends", label: "Dividends" },
   { value: "purchases", label: "Purchases" },
   { value: "sales", label: "Sales" },
@@ -246,7 +247,7 @@ export default function ImportChat() {
           <span className="rounded-full bg-bg-card border border-border px-3 py-1">
             <span className="text-text-muted">Format: </span>
             <span className="font-medium text-text capitalize">
-              {session.detected_format ?? "unknown"}
+              {session.detected_format === "movements_v1" ? "Movements v1" : session.detected_format ?? "unknown"}
             </span>
           </span>
           {session.staged_summary?.total_rows !== undefined && (
@@ -411,7 +412,7 @@ export default function ImportChat() {
                 Drag & drop a CSV file or <span className="text-accent-blue">browse</span>
               </div>
               <div className="text-xs text-text-muted">
-                Accepts dividends, purchases, sales, or options CSV
+                Accepts Movements v1, dividends, purchases, sales, or options CSV
               </div>
             </>
           )}
@@ -428,6 +429,11 @@ export default function ImportChat() {
       )}
 
       {/* Options row */}
+      <p className="text-xs text-text-muted">
+        Movements v1 preserves source accounts, currencies, exact amounts and linked groups.
+        Accounts, securities and referenced option positions must already exist; missing references
+        are shown in preview and block commit. The defaults below apply only to legacy formats.
+      </p>
       <div className="grid grid-cols-3 gap-4">
         <div>
           <label className="block text-xs font-medium text-text-muted mb-1">

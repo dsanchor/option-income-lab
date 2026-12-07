@@ -46,6 +46,104 @@ acknowledgement or override is required for intentional identical transactions.
 Validation and storage errors still fail the request; import duplicate and
 request-id/idempotency behavior are unchanged.
 
+## Bulk movement CSV export and import
+
+On **Portfolio → Movements**, choose **Export all active movements** or
+**Export current filters (all pages)**, then **Prepare CSV export**. The first
+option ignores the table's date, symbol, type and account controls and exports
+every accessible active movement across all accounts, not the current 50-row
+page. The filtered option uses the current filter controls, including
+case-insensitive symbol/security/company search and the Dividend filter's
+dividend-derived share acquisitions. Dates are inclusive.
+
+Preparation performs one complete server-side ledger read. Before download, the
+UI shows the matched count, total count, and any extra transfer/corporate-action
+legs needed to complete linked groups. Those additional legs can fall outside
+the selected account, type or date filters. Broken groups or storage failures
+fail preparation; they never produce a silently incomplete file. Only a
+successfully prepared response enables **Download**. Changing the filters
+invalidates a prepared filtered download.
+
+### Movements v1 contract
+
+The downloaded `movements-v1.csv` is UTF-8 with BOM, fixed semicolon delimiters,
+quoted multiline cells, and ISO `YYYY-MM-DD` dates. Its fixed header is defined
+by `HEADERS` in `backend/src/portfolio/movement_csv.py`; every data row declares
+`movements_version=1`. One row represents one movement/leg. Columns include:
+
+- `source_movement_id`, source `account_id`, `security_id`, ticker, transaction
+  type, dates, quantity, notes and acquisition-cost status;
+- separate native/currency/EUR gross, fees, net and source/destination
+  withholding amounts, percentages, FX rate/source/date;
+- option position/link and exact contract metadata;
+- transfer group, reciprocal peer and account references, derived/effective
+  basis, override flag and transfer fee;
+- corporate-action event, group, leg type/sequence, and `linked_group_size`;
+- independent share fair value, per-share values, FX, confidence and provenance.
+
+Financial cells use their stored exact decimal values, with a decimal dot and
+no thousands separators or display rounding. Blank numeric cells mean unknown/
+null, never zero; explicit `0` stays zero. Import does not reprice, convert
+native amounts into EUR, recompute net, or treat share FMV as investor cost.
+Zero-cost scrip shares and consolidation cost-basis semantics remain intact.
+
+Spreadsheet-dangerous **text** cells (including leading formula characters,
+whitespace or apostrophes) are reversibly prefixed with an apostrophe. An empty
+string text value is represented by a single apostrophe; an unescaped blank
+means null. The canonical reader removes exactly one escape apostrophe.
+Numeric cells, including negative financial values, are never escaped or
+altered. Do not remove these escapes when editing a file for reimport.
+
+### Preview, conflicts and scope
+
+**Bulk import** auto-detects this format, or select **Movements v1 (all types)**.
+All existing dividends, purchases, sales and options formats retain their
+previous parsing, defaults and duplicate behavior.
+
+Canonical imports retain the file's source accounts and currencies; the upload
+account/currency defaults apply only to legacy formats. Account and security
+references must exist (the legacy `_unassigned` account is supported). Linked
+option positions must resolve unambiguously to compatible stored contracts,
+including the exact decimal strike. Preview lists missing or incompatible
+references and blocks the entire commit until they are resolved. It never
+silently drops a position link. Recreate/restore the referenced account or
+security, or resolve the position reference, then generate a fresh preview.
+
+Source identity is independent of row order, subset selection and upload
+defaults. Identical normalized content with an existing source ID is skipped;
+different content or an existing superseded/voided/deleted source ID is an
+explicit conflict, never an overwrite. Two different source IDs with identical
+economics both persist, with a nonblocking probable-duplicate warning.
+Commit rechecks references and identities against live storage. Durable
+create-only source and group reservations prevent conflicting cross-account
+imports. Each group kind/ID atomically reserves its complete member IDs and
+content in one coordination partition before any ledger writes; distinct actions
+cannot extend a reserved group, even after a failed request. Reservations do not
+expire; session commit receipts preserve request replay results across retries.
+
+Groups must be complete, including on reimport of a subset of a file. Same-account
+corporate-action legs use a Cosmos transactional batch. Cross-account transfers
+cannot use a single Cosmos partition transaction: the writer verifies ambiguous
+responses and retains partial legs for create-only forward recovery by an
+identical retry. It never deletes legs during compensation: a concurrent
+identical retry may already have confirmed them. Failure or unavailable readback
+never claims success; retry the complete original group to finish it. A file can
+contain multiple independent groups; commit is not an atomic transaction over
+the entire file. After a later group fails, identical retry skips already
+completed movements.
+
+Transfers require an explicit, nonnegative effective `transfer_cost_basis_eur`
+on both legs. Blank is unknown and blocked, not replaced by zero or the derived
+audit value. Explicit zero is valid. Both legs must agree on basis and override
+metadata; an effective value different from the derived basis requires an
+explicit override flag. Unknown/contradictory transfer cost status is blocked.
+
+This is **movement interchange, not a complete backup**. It contains current
+ACTIVE movements only, excluding deleted, SUPERSEDED and VOIDED audit history,
+correction/reassignment chains, account/security definitions and option-position
+lifecycle/roll chains. Use the existing user-data backup/restore facility for
+those definitions and histories.
+
 ## Correcting an option expiration
 
 Expand a position under **Symbol Detail → Options** and use **Expiration → Edit**.

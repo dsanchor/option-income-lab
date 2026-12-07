@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from azure.core import MatchConditions
-from azure.cosmos.exceptions import CosmosResourceNotFoundError
+from azure.cosmos.exceptions import CosmosResourceExistsError, CosmosResourceNotFoundError
 
 from .models import (
     OPTION_BUY_TXN_TYPES as _MODEL_OPTION_BUY_TYPES,
@@ -622,6 +622,55 @@ class CosmosPortfolioService:
             item=session_doc["id"], body=session_doc
         )
         return _clean(updated)
+
+    def create_interchange_session(self, session_doc: dict, movements: list[dict]) -> dict:
+        """Chunk large canonical imports below Cosmos' per-document size limit."""
+        import json
+        self._require_sessions()
+        chunks = []
+        current = []
+        size = 0
+        for movement in movements:
+            row_size = len(json.dumps(movement, ensure_ascii=False).encode("utf-8"))
+            if row_size > 512_000:
+                raise ValueError(f"Movement {movement['id']} exceeds the import row size limit")
+            if current and size + row_size > 512_000:
+                chunks.append(current)
+                current, size = [], 0
+            current.append(movement)
+            size += row_size
+        if current:
+            chunks.append(current)
+        if len(chunks) == 1:
+            session_doc["canonical_movements"] = movements
+        else:
+            chunk_ids = []
+            for index, chunk in enumerate(chunks):
+                chunk_id = f"{session_doc['session_id']}_rows_{index}"
+                self.import_sessions_container.create_item(body={
+                    "id": chunk_id, "session_id": session_doc["session_id"],
+                    "doc_type": "movement_import_rows", "movements": chunk,
+                    "ttl": _SESSION_TTL_SECONDS,
+                })
+                chunk_ids.append(chunk_id)
+            session_doc["canonical_chunk_ids"] = chunk_ids
+        return self.create_session(session_doc)
+
+    def load_interchange_rows(self, session_doc: dict) -> list[dict]:
+        if "canonical_movements" in session_doc:
+            return session_doc["canonical_movements"]
+        rows = []
+        try:
+            for chunk_id in session_doc.get("canonical_chunk_ids", []):
+                chunk = self.import_sessions_container.read_item(
+                    item=chunk_id, partition_key=session_doc["session_id"],
+                )
+                rows.extend(chunk["movements"])
+        except Exception as exc:
+            raise StorageUnavailableError("Import rows expired or are unavailable; upload the file again") from exc
+        if len(rows) != session_doc["row_count"]:
+            raise StorageUnavailableError("Incomplete import session; upload the file again")
+        return rows
 
     # ── Accounts ─────────────────────────────────────────────────────────
 
@@ -2120,6 +2169,200 @@ class CosmosPortfolioService:
             total = 0
 
         return [_clean(d) for d in items], total
+
+    def read_interchange_movements(self, *, active_only: bool = True) -> List[Dict[str, Any]]:
+        """One complete business-ledger read; unlike UI readers, fail closed."""
+        self._require_portfolio()
+        query = "SELECT * FROM c WHERE c.doc_type = 'ledger_txn'"
+        if active_only:
+            query += (
+                " AND NOT IS_DEFINED(c.deleted_at)"
+                " AND (NOT IS_DEFINED(c.correction_status) OR c.correction_status = 'ACTIVE')"
+            )
+        try:
+            return [_clean(m) for m in self.portfolio_container.query_items(
+                query=query, enable_cross_partition_query=True,
+            )]
+        except Exception as exc:
+            raise StorageUnavailableError("Cannot read the complete movement ledger") from exc
+
+    def reserve_interchange_identities(self, movements: List[Dict[str, Any]]) -> None:
+        """Create-only fences in ONE partition precede all account-partition writes.
+
+        A group claim atomically binds its kind/ID to every member/content hash.
+        Claims never expire or roll back: even a partially reserved request can
+        only be resumed with identical identities, never mixed with new legs.
+        """
+        import hashlib
+        import json
+        from .movement_csv import fingerprint, group_key, group_manifest
+        from .movement_interchange import MovementImportConflict
+        self._require_portfolio()
+        groups: dict[tuple, list[dict]] = {}
+        for movement in movements:
+            if key := group_key(movement):
+                groups.setdefault(key, []).append(movement)
+        claims = []
+        for (kind, group_id), members in sorted(groups.items()):
+            key = "movement_group_identity_" + hashlib.sha256(
+                json.dumps([kind, group_id], ensure_ascii=False).encode()
+            ).hexdigest()
+            claims.append(({
+                "id": key, "account_id": "_movement_interchange",
+                "doc_type": "movement_interchange_group_identity",
+                "group_kind": kind, "source_group_id": group_id,
+                "members": group_manifest(members), "ttl": -1,
+            }, "GROUP_ID_CONFLICT", group_id))
+        for movement in movements:
+            key = "movement_identity_" + hashlib.sha256(movement["id"].encode()).hexdigest()
+            claims.append(({
+                "id": key, "account_id": "_movement_interchange",
+                "doc_type": "movement_interchange_identity",
+                "source_movement_id": movement["id"], "content_hash": fingerprint(movement),
+            }, "SOURCE_ID_CONFLICT", movement["id"]))
+        for body, code, source_id in claims:
+            try:
+                self.portfolio_container.create_item(body=body)
+            except CosmosResourceExistsError:
+                existing = self.portfolio_container.read_item(
+                    item=body["id"], partition_key="_movement_interchange",
+                )
+                if any(existing.get(field) != value for field, value in body.items()):
+                    raise MovementImportConflict([{
+                        "id": source_id, "code": code,
+                        "message": f"Identity {source_id} was reserved by a different import payload.",
+                    }])
+
+    def read_interchange_group_identities(self) -> Dict[tuple, list]:
+        self._require_portfolio()
+        try:
+            return {
+                (d["group_kind"], d["source_group_id"]): d["members"]
+                for d in self.portfolio_container.query_items(
+                    query="SELECT * FROM c WHERE c.doc_type = 'movement_interchange_group_identity'",
+                    partition_key="_movement_interchange",
+                )
+                if d.get("doc_type") == "movement_interchange_group_identity"
+            }
+        except Exception as exc:
+            raise StorageUnavailableError("Cannot verify movement group identities") from exc
+
+    def read_interchange_identities(self) -> Dict[str, str]:
+        self._require_portfolio()
+        try:
+            return {
+                d["source_movement_id"]: d["content_hash"]
+                for d in self.portfolio_container.query_items(
+                    query="SELECT * FROM c WHERE c.doc_type = 'movement_interchange_identity'",
+                    partition_key="_movement_interchange",
+                )
+                if d.get("doc_type") == "movement_interchange_identity"
+            }
+        except Exception as exc:
+            raise StorageUnavailableError("Cannot verify movement source identities") from exc
+
+    def get_interchange_receipt(self, session_id: str) -> Optional[Dict[str, Any]]:
+        self._require_sessions()
+        try:
+            return self.import_sessions_container.read_item(
+                item=f"{session_id}_commit", partition_key=session_id,
+            )
+        except CosmosResourceNotFoundError:
+            return None
+
+    def create_interchange_receipt(self, session_id: str, request_hash: str, result: dict) -> dict:
+        self._require_sessions()
+        receipt = {
+            "id": f"{session_id}_commit", "session_id": session_id,
+            "doc_type": "movement_commit_receipt", "state": "PENDING",
+            "request_hash": request_hash, "result": result,
+            "ttl": _SESSION_TTL_SECONDS,
+        }
+        try:
+            return self.import_sessions_container.create_item(body=receipt)
+        except CosmosResourceExistsError:
+            return self.get_interchange_receipt(session_id)
+
+    def complete_interchange_receipt(self, receipt: dict) -> None:
+        receipt["state"] = "COMMITTED"
+        self.import_sessions_container.replace_item(item=receipt["id"], body=receipt)
+
+    def create_interchange_group(self, movements: List[Dict[str, Any]]) -> None:
+        """Create exact validated legs, never upsert/reprice or flatten group semantics.
+
+        Same-account legs use Cosmos' transactional batch. Cross-partition legs
+        resume forward, create-only. Never compensate with deletes: another
+        identical retry may already have verified those same legs as committed.
+        """
+        self._require_portfolio()
+        from .movement_csv import fingerprint, validate_groups, validate_movement
+        movements = deepcopy(movements)
+        write_token = f"csv_write_{uuid4().hex}"
+        for movement in movements:
+            validate_movement(movement)
+            movement["batch_id"] = write_token
+        validate_groups(movements)
+
+        def read_back() -> list:
+            return [self.get_movement(m["id"], m["account_id"]) for m in movements]
+
+        def complete(stored: list) -> bool:
+            return all(
+                saved is not None
+                and saved.get("correction_status") == "ACTIVE"
+                and "deleted_at" not in saved
+                and fingerprint(saved) == fingerprint(requested)
+                for saved, requested in zip(stored, movements)
+            )
+
+        accounts = {m["account_id"] for m in movements}
+        if len(accounts) == 1 and len(movements) > 1:
+            execute_batch = getattr(self.portfolio_container, "execute_item_batch", None)
+            if not callable(execute_batch):
+                raise CorporateActionTransactionError("Cosmos transactional batch is unavailable")
+            try:
+                execute_batch(
+                    batch_operations=[("create", (m,)) for m in movements],
+                    partition_key=next(iter(accounts)),
+                )
+            except Exception as exc:
+                # A timeout may follow a successful server-side transaction.
+                try:
+                    if complete(read_back()):
+                        return
+                except Exception as read_exc:
+                    raise CorporateActionTransactionError(
+                        "Corporate-action transaction outcome is unknown; retry the identical import"
+                    ) from read_exc
+                raise CorporateActionTransactionError(
+                    "Corporate-action import transaction conflicted or failed; no partial group was committed"
+                ) from exc
+            return
+        try:
+            for movement in movements:
+                try:
+                    self.portfolio_container.create_item(body=movement)
+                except CosmosResourceExistsError:
+                    saved = self.get_movement(movement["id"], movement["account_id"])
+                    if not (
+                        saved is not None
+                        and saved.get("correction_status") == "ACTIVE"
+                        and "deleted_at" not in saved
+                        and fingerprint(saved) == fingerprint(movement)
+                    ):
+                        raise
+        except Exception as exc:
+            try:
+                stored = read_back()
+            except Exception as read_exc:
+                raise CorporateActionTransactionError(
+                    "Movement group write outcome is unknown; retry the identical import before any repair"
+                ) from read_exc
+            if complete(stored):
+                return
+            raise CorporateActionTransactionError(
+                "Movement group creation incomplete; reserved legs retained. Retry the identical import."
+            ) from exc
 
     def get_all_movements_for_holdings(self) -> List[Dict[str, Any]]:
         """Return all active (non-deleted, non-superseded) ledger_txn docs."""

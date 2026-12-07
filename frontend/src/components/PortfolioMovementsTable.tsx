@@ -25,6 +25,11 @@ import {
   LatestMovementRequest,
 } from "@/lib/movementPagination";
 import NativeSelect from "./ui/NativeSelect";
+import {
+  prepareMovementExport,
+  downloadMovementExport,
+  type MovementExport,
+} from "@/lib/movementExport";
 
 const TXN_BADGE: Record<TxnType, string> = {
   BUY: "bg-accent-green/15 text-accent-green",
@@ -108,6 +113,11 @@ export default function PortfolioMovementsTable() {
   const [accounts, setAccounts] = useState<BrokerAccount[]>([]);
   const [selectedMovement, setSelectedMovement] = useState<LedgerMovement | null>(null);
   const [showAddMovement, setShowAddMovement] = useState(false);
+  const [exportScope, setExportScope] = useState<"all" | "filtered">("all");
+  const [exporting, setExporting] = useState(false);
+  const [exportResult, setExportResult] = useState<MovementExport | null>(null);
+  const [preparedExportKey, setPreparedExportKey] = useState("");
+  const [exportError, setExportError] = useState<string | null>(null);
   const requestRef = useRef(new LatestMovementRequest());
   // Set when the batch loop exits with accumulated < total_count (defense-in-depth only).
   const [searchIncomplete, setSearchIncomplete] = useState(false);
@@ -233,6 +243,27 @@ export default function PortfolioMovementsTable() {
   // Single source of truth for footer count and Prev/Next guard.
   const totalCount = filteredAllRows !== null ? filteredAllRows.length : (serverData?.total_count ?? 0);
   const loaded = filteredAllRows !== null || serverData !== null;
+  const exportKey = exportScope === "all" ? "all" : JSON.stringify({
+    ...buildFilter(), symbol_query: securityId,
+  });
+  const readyExport = preparedExportKey === exportKey ? exportResult : null;
+
+  async function prepareExport() {
+    setExporting(true);
+    setExportResult(null);
+    setExportError(null);
+    setPreparedExportKey(exportKey);
+    try {
+      setExportResult(await prepareMovementExport(exportScope, {
+        ...buildFilter(),
+        symbol_query: securityId,
+      }));
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "Export failed. No file was downloaded.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   function applyFilter() {
     setOffset(0);
@@ -277,6 +308,27 @@ export default function PortfolioMovementsTable() {
     <div className="space-y-5">
       {/* Action row — outside the filter card */}
       <div className="flex flex-wrap items-center justify-end gap-2">
+        <NativeSelect
+          aria-label="Export movement scope"
+          value={exportScope}
+          disabled={exporting}
+          onChange={(e) => {
+            setExportScope(e.target.value as "all" | "filtered");
+            setExportResult(null);
+          }}
+          className="rounded-[var(--radius)] border border-border bg-bg-input px-3 py-1.5 text-sm text-text"
+        >
+          <option value="all">Export all active movements</option>
+          <option value="filtered">Export current filters (all pages)</option>
+        </NativeSelect>
+        <button
+          type="button"
+          onClick={prepareExport}
+          disabled={exporting}
+          className="rounded-[var(--radius)] border border-border px-3 py-1.5 text-sm text-text-muted hover:bg-bg-hover disabled:opacity-50"
+        >
+          {exporting ? "Preparing complete export…" : "Prepare CSV export"}
+        </button>
         <button
           type="button"
           onClick={() => setShowAddMovement(true)}
@@ -293,6 +345,31 @@ export default function PortfolioMovementsTable() {
           Bulk import
         </Link>
       </div>
+
+      {exportError && <p role="alert" className="text-sm text-accent-red">{exportError}</p>}
+      {readyExport && (
+        <div role="status" className="rounded-[var(--radius)] border border-border bg-bg-card p-3 text-sm space-y-2">
+          <p>
+            {readyExport.count} movements ready ({readyExport.matched_count} matched
+            {readyExport.linked_added_count > 0
+              ? ` + ${readyExport.linked_added_count} linked group members outside the filters`
+              : ""}).
+          </p>
+          {readyExport.completed_groups.length > 0 && (
+            <p className="text-accent-orange">
+              Completed {readyExport.completed_groups.length} transfer/corporate-action groups.
+              All linked legs are included to preserve their meaning.
+            </p>
+          )}
+          <p className="text-text-muted">
+            {readyExport.scope} Movement interchange, not a backup of accounts, securities or position chains.
+          </p>
+          <button type="button" onClick={() => downloadMovementExport(readyExport)}
+            className="rounded-[var(--radius)] bg-accent-blue/15 px-3 py-1.5 text-accent-blue">
+            Download {readyExport.count} movements · CSV v1
+          </button>
+        </div>
+      )}
 
       {/* Filter card */}
       <div className="flex flex-wrap items-end gap-4 rounded-[var(--radius)] border border-border bg-bg-card px-4 py-3">

@@ -4,7 +4,7 @@ import type { MovementWarning, SecurityMaster } from "./portfolio";
 
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
-export type ImportFormat = "dividends" | "purchases" | "sales" | "options";
+export type ImportFormat = "dividends" | "purchases" | "sales" | "options" | "movements_v1";
 
 export type SessionState =
   | "CREATED"
@@ -116,6 +116,7 @@ export interface SkipReason {
 }
 
 export interface ImportPreviewData {
+  blockers?: Array<{ id?: string; code: string; message: string }>;
   movements: PreviewMovement[];
   warnings: MovementWarning[];
   total_movements: number;

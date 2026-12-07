@@ -19,9 +19,18 @@ const WARNING_LABELS: Record<WarningType, string> = {
 export default function ImportPreview({ preview, onCommit, onBack, committing }: Props) {
   const { movements, warnings } = preview;
   const { skipped_rows, skip_reasons } = preview;
+  const blockers = preview.blockers ?? [];
 
   return (
     <div className="space-y-6">
+      {blockers.length > 0 && (
+        <div role="alert" className="rounded-[var(--radius)] border border-accent-red/40 bg-accent-red/10 p-4 text-sm space-y-2">
+          <p className="font-semibold">Import blocked — no movements will be overwritten</p>
+          <ul>{blockers.map((b, i) => <li key={i}>{b.code}: {b.message}</li>)}</ul>
+          <p>Resolve the references/conflicts, then go back and generate a new preview.
+            Canonical CSV keeps its source account IDs; the upload account/currency defaults apply only to legacy formats.</p>
+        </div>
+      )}
       {/* Summary bar */}
       <div className="flex flex-wrap gap-4 text-sm">
         <span>
@@ -157,7 +166,7 @@ export default function ImportPreview({ preview, onCommit, onBack, committing }:
         <button
           type="button"
           onClick={onCommit}
-          disabled={committing || movements.length === 0}
+          disabled={committing || blockers.length > 0 || (movements.length === 0 && skipped_rows === 0)}
           className="rounded-[var(--radius)] bg-[image:var(--grad-blue)] px-6 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 shadow-[var(--shadow-glow-blue)]"
         >
           {committing
