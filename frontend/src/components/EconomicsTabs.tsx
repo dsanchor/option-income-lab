@@ -14,6 +14,7 @@ const TABS = [
   { href: "/economics", label: "Overview", keys: ["year", "month", "symbol", "source", "account_id"] },
   { href: "/economics/options", label: "Options", keys: ["year", "month", "symbol", "type", "status", "account_id"] },
   { href: "/economics/dividends", label: "Dividends", keys: ["year", "month", "symbol", "account_id"] },
+  { href: "/economics/projection", label: "Projection", keys: ["account_id"] },
 ] as const;
 
 function buildHref(

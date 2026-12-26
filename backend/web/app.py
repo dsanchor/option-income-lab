@@ -32,6 +32,8 @@ from src.dividends_economics import (
     build_dividend_yoc_snapshot,
     build_dividends_economics_report,
 )
+from src.economics_projection import ProjectionScenario, forecast as forecast_projection
+from src.projection_history import HistorySummaryRequest
 from src.portfolio.option_linkage_service import (
     OPTION_ASSIGNMENT_STOCK_MISSING,
     OPTION_MANUAL_CLOSE_BUY_MISSING,
@@ -1343,6 +1345,125 @@ from web.portfolio_routes import router as portfolio_router
 from web.backup_routes import router as backup_router
 app.include_router(portfolio_router)
 app.include_router(backup_router)
+
+
+@app.post("/api/economics/projection/forecast")
+async def api_projection_forecast(scenario: ProjectionScenario):
+    return forecast_projection(scenario)
+
+
+@app.post("/api/economics/projection/history-summary")
+async def api_projection_history_summary(data: HistorySummaryRequest):
+    from src.projection_history import summarize
+
+    return {"history": summarize([row.model_dump() for row in data.holdings], data.year)}
+
+
+@app.get("/api/economics/projection/reference")
+async def api_projection_reference(
+    request: Request,
+    account_id: str | None = Query(default=None),
+    history: bool = Query(default=False),
+    history_offset: int = Query(default=0, ge=0),
+):
+    try:
+        return await asyncio.to_thread(_projection_reference, request, account_id, history, history_offset)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    except Exception:
+        logger.exception("Projection reference unavailable")
+        return JSONResponse({"error": "Projection reference unavailable"}, status_code=500)
+
+
+def _projection_reference(request: Request, account_id: str | None, history: bool, history_offset: int = 0) -> dict:
+    from src.portfolio.cosmos_portfolio import CosmosPortfolioService
+    from src.portfolio.cosmos_securities import CosmosSecuritiesService
+    from src.portfolio.holdings_service import HoldingsService
+    from src.portfolio.provider_symbols import resolve_yfinance_symbol
+    from src.projection_history import cagr, fetch_history_batch, summarize
+
+    cosmos = _get_cosmos(request)
+    container = getattr(cosmos, "portfolio_container", None)
+    if container is None:
+        raise RuntimeError("Portfolio storage unavailable")
+    securities = CosmosSecuritiesService(cosmos.container)
+    holdings = HoldingsService(CosmosPortfolioService(container, None), securities)
+    accounts = list(dict.fromkeys(x.strip() for x in (account_id or "").split(",") if x.strip()))
+    snapshots = [holdings.compute_holdings(account_id=x) for x in accounts] if accounts else [holdings.compute_holdings()]
+    merged: dict[str, dict] = {}
+    for snapshot in snapshots:
+        for item in snapshot.get("holdings", []):
+            quantity = float(item["total_shares"])
+            if not math.isfinite(quantity):
+                continue
+            key = item["security_id"]
+            if key not in merged:
+                merged[key] = {**item, "quantity": 0.0, "cost": 0.0}
+            merged[key]["quantity"] += quantity
+            merged[key]["cost"] += float(item.get("remaining_cost_basis_eur") or 0)
+            if item.get("cost_basis_status") != "COMPLETE":
+                merged[key]["cost_basis_status"] = "INCOMPLETE"
+
+    current_year = datetime.now(timezone.utc).year
+    rows = []
+    for row in merged.values():
+        if row["quantity"] <= 0:
+            continue
+        security = securities.get_security(row["security_id"]) or {}
+        symbol = row["ticker"]
+        doc = cosmos.get_symbol(symbol) or {}
+        if (doc.get("security_id") != row["security_id"]
+                and (doc.get("security_id") or doc.get("exchange") != security.get("exchange_mic")
+                     or not security.get("exchange_mic"))):
+            doc = {}
+        pricing = doc.get("pricing_cache") or {}
+        if pricing.get("status") not in ("ok", "stale"):
+            pricing = {}
+        price_eur = _decimal_or_none(pricing.get("price_eur"))
+        if price_eur is None or not price_eur.is_finite() or price_eur < 0:
+            pricing = {}
+        value = _portfolio_valuation_fields({"total_shares": row["quantity"]}, pricing)["current_value_eur"]
+        currency = security.get("listing_currency")
+        fx = _decimal_or_none(pricing.get("fx_rate"))
+        if (pricing.get("price_currency") != currency or pricing.get("quote_currency") != currency
+                or pricing.get("quote_unit") == "minor"
+                or fx is None or not fx.is_finite() or fx <= 0):
+            fx = None
+        provider = resolve_yfinance_symbol(symbol, security.get("exchange_mic"), security)
+        rows.append({
+            "security_id": row["security_id"], "ticker": symbol, "quantity": row["quantity"],
+            "cost_eur": row["cost"] if row["cost_basis_status"] == "COMPLETE" else None,
+            "value_eur": float(value) if value is not None else None,
+            "price_date": pricing.get("fetched_at"), "price_status": pricing.get("status"),
+            "currency": currency, "quote_currency": pricing.get("quote_currency"),
+            "fx_date": pricing.get("fx_rate_date"), "fx": float(fx) if fx else None,
+            "provider_symbol": provider, "annual": {}, "growth": {}, "error": None, "history_status": "pending",
+        })
+    next_offset = None
+    if history:
+        all_symbols = sorted({r["provider_symbol"] for r in rows if r["provider_symbol"]})
+        symbols = all_symbols[history_offset:history_offset + 30]
+        if history_offset + len(symbols) < len(all_symbols):
+            next_offset = history_offset + len(symbols)
+        fetched_by_symbol = fetch_history_batch(symbols, current_year)
+        for row in rows:
+            provider = row["provider_symbol"]
+            if provider and provider not in fetched_by_symbol:
+                continue
+            fetched = fetched_by_symbol.get(provider, {"annual": {}, "error": "Yahoo symbol mapping unavailable"})
+            annual = fetched["annual"]
+            row["annual"] = annual
+            row["error"] = fetched["error"]
+            row["history_status"] = "error" if fetched["error"] else "loaded"
+            for horizon in (3, 5, 10):
+                end, start = current_year - 1, current_year - 1 - horizon
+                complete = all(y in annual for y in range(start, end + 1))
+                row["growth"][str(horizon)] = cagr(annual[start], annual[end], horizon) if complete else None
+    return {
+        "as_of": datetime.now(timezone.utc).isoformat(), "holdings": rows,
+        "history_loaded": history, "history": summarize(rows, current_year) if history else {},
+        "history_next_offset": next_offset, "history_year": current_year,
+    }
 
 
 @app.get("/healthz", include_in_schema=False)

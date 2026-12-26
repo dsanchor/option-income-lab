@@ -133,6 +133,8 @@ Supervisor audits every SELL/ROLL decision for data errors and blind spots (9 pl
 
 ### 📊 Economics Dashboard
 Track P&L across all positions with summary cards (total premium, buyback costs, net income, weighted RoC%, win rate). Filter by year/month/symbol/type/status. Monthly breakdown table, by-symbol analysis, charts (net income, calls vs puts donut), and positions detail table.
+
+The **Projection** tab models an editable portfolio from today's holdings, with account scoping and optional Yahoo dividend history loaded in batches of up to 30 symbols. It uses complete calendar years and constant cached FX for a fixed-holdings, income-weighted organic growth reference; missing or pending coverage remains explicit. Dividend assumptions are gross with an editable tax drag and an independently editable yield for new purchases (default 0%). Options income is net, with separate growth, and cash is entered manually. Monthly compounding invests contributions and reinvested income at month-end; annual results separate available income, original income and organic growth, contributions, reinvestment, and capital appreciation. Unreinvested income is treated as withdrawn, not added to portfolio value. Monthly income cards are annual flows divided by 12, not year-end run-rates. Scenario settings stay in browser storage. This is a what-if model, not historical attribution or a prediction.
 → [Web Dashboard](docs/web-dashboard.md)
 
 ### 🔮 Price Forecast (Volatility Cone)
