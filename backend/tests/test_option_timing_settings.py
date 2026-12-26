@@ -66,6 +66,39 @@ def registry_scheduler():
     return scheduler
 
 
+def test_intraday_pulse_settings_save_reload_and_manual_trigger(settings, monkeypatch):
+    scheduler = registry_scheduler()
+    scheduler.registry.register(
+        "intraday_pulse", "Intraday Pulse", "intraday_pulse",
+        "*/10 15-21 * * 1-5", lambda: None,
+    )
+    monkeypatch.setattr(web_app.app.state, "scheduler", scheduler)
+    response = settings.client.post("/api/settings/config", json={
+        "intraday_pulse_enabled": True, "intraday_pulse_cron": "*/15 14-20 * * 1-5",
+    })
+    assert response.status_code == 200
+    assert settings.persisted["intraday_pulse"] == {
+        "enabled": True, "cron": "*/15 14-20 * * 1-5",
+    }
+    scheduler.registry.handle_cron_changes(datetime(2026, 10, 30, 12, tzinfo=ZoneInfo("UTC")))
+    body = settings.client.get("/api/settings/config").json()
+    assert body["intraday_pulse_cron"] == "*/15 14-20 * * 1-5"
+    assert body["intraday_pulse_enabled"] is True
+    assert body["intraday_pulse_next_run_iso"]
+    assert settings.client.post("/api/trigger/intraday_pulse").json()["status"] == "queued"
+    assert settings.client.post("/api/trigger/intraday_pulse").status_code == 400
+    assert scheduler.registry._job_queue.qsize() == 1
+
+
+def test_invalid_intraday_pulse_cron_is_atomic(settings):
+    result = settings.client.post("/api/settings/config", json={
+        "intraday_pulse_cron": "invalid", "cron_expr": "0 12 * * *",
+    })
+    assert result.status_code == 400
+    assert not settings.writes
+    assert not settings.cosmos_writes
+
+
 @pytest.mark.parametrize("empty_registry", [False, True])
 def test_get_falls_back_to_local_and_cosmos_with_no_task_metadata(settings, monkeypatch, empty_registry):
     if empty_registry:

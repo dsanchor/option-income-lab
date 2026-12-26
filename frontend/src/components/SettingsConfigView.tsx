@@ -201,6 +201,8 @@ export default function SettingsConfigView({ initial }: { initial: SettingsConfi
       pe_cron: cfg.pe_cron,
       option_timing_enabled: cfg.option_timing_enabled,
       option_timing_cron: cfg.option_timing_cron,
+      intraday_pulse_enabled: cfg.intraday_pulse_enabled,
+      intraday_pulse_cron: cfg.intraday_pulse_cron,
       sp_enabled: cfg.sp_enabled,
       sp_cron: cfg.sp_cron,
       pf_enabled: cfg.pf_enabled,
@@ -525,6 +527,31 @@ export default function SettingsConfigView({ initial }: { initial: SettingsConfi
             lastIso={cfg.option_timing_last_run_iso}
             next={cfg.option_timing_next_run}
             nextIso={cfg.option_timing_next_run_iso}
+          />
+        </TaskCard>
+
+        <TaskCard title="Intraday Pulse" runStatus={<RunStatus id="intraday_pulse" endpoint="/api/trigger/intraday_pulse" />}>
+          <Toggle
+            checked={cfg.intraday_pulse_enabled}
+            onChange={(v) => set("intraday_pulse_enabled", v)}
+            label="Enable intraday pulse scheduler"
+            hint="Refreshes informational comparisons for active monitored positions without running agents or creating activities."
+          />
+          <label className={labelCls} htmlFor="intraday-pulse-cron">Cron Expression</label>
+          <input
+            id="intraday-pulse-cron"
+            className={inputCls}
+            value={cfg.intraday_pulse_cron}
+            onChange={(e) => set("intraday_pulse_cron", e.target.value)}
+            placeholder="*/10 15-21 * * 1-5"
+            spellCheck={false}
+          />
+          <small className={hintCls}>Default: <code>*/10 15-21 * * 1-5</code> (scheduler timezone)</small>
+          <RunTimes
+            last={cfg.intraday_pulse_last_run}
+            lastIso={cfg.intraday_pulse_last_run_iso}
+            next={cfg.intraday_pulse_next_run}
+            nextIso={cfg.intraday_pulse_next_run_iso}
           />
         </TaskCard>
 

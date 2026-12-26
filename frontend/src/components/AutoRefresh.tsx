@@ -36,6 +36,7 @@ export default function AutoRefresh({ intervalMs = 30000 }: { intervalMs?: numbe
           s: data.agent_statuses ?? {},
           g: data.monitor_agent_enabled ?? {},
           l: data.latest_activity ?? null,
+          p: data.pulse_signature ?? null,
         });
       },
       onChange: () => {

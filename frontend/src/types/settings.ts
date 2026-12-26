@@ -80,6 +80,13 @@ export interface SettingsConfig {
   option_timing_last_run_iso: string;
   option_timing_next_run_iso: string;
 
+  intraday_pulse_enabled: boolean;
+  intraday_pulse_cron: string;
+  intraday_pulse_last_run: string;
+  intraday_pulse_next_run: string;
+  intraday_pulse_last_run_iso: string;
+  intraday_pulse_next_run_iso: string;
+
   sp_enabled: boolean;
   sp_cron: string;
   sp_last_run: string;

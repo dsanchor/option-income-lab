@@ -166,6 +166,29 @@ class CosmosDBService:
             enable_cross_partition_query=True,
         ))
 
+    def get_intraday_pulse_documents(self) -> dict:
+        docs = self.container.query_items(
+            query="SELECT * FROM c WHERE c.doc_type = 'intraday_pulse'",
+            enable_cross_partition_query=True,
+        )
+        return {doc["symbol"]: doc for doc in docs}
+
+    def put_intraday_pulse_document(self, symbol: str, records: dict) -> None:
+        self.container.upsert_item({
+            "id": f"intraday_pulse_{symbol}",
+            "symbol": symbol,
+            "doc_type": "intraday_pulse",
+            "records": records,
+        })
+
+    def delete_intraday_pulse_document(self, symbol: str) -> None:
+        try:
+            self.container.delete_item(
+                item=f"intraday_pulse_{symbol}", partition_key=symbol,
+            )
+        except CosmosResourceNotFoundError:
+            pass
+
     def update_watchlist(self, symbol: str,
                          covered_call: Optional[bool] = None,
                          cash_secured_put: Optional[bool] = None,

@@ -34,6 +34,7 @@ class ScheduledTask:
     cron_obj: Optional[croniter] = None
     _cron_changed: bool = False        # Flag for web UI live reschedule
     last_run: Optional[datetime] = None  # Last execution timestamp
+    last_error: str | None = None       # Most recent attempt failure
     has_extra_config: bool = False     # Whether task has task-specific config beyond the 5 standard fields
     running: bool = False              # True if a job execution is in progress
     cron_timezone: str | None = None  # None preserves existing local schedules
@@ -225,7 +226,9 @@ class TaskRegistry:
                 # Execute the job in a sub-thread with max-duration guard
                 start_time = datetime.now().astimezone()
                 
-                def run_task():
+                outcome = {}
+
+                def run_task(task=task, job_kwargs=job_kwargs, outcome=outcome, task_name=task_name):
                     """Job execution wrapper for sub-thread."""
                     try:
                         # Forward only the kwargs task.job_func's own
@@ -240,6 +243,7 @@ class TaskRegistry:
                         kwargs = {k: v for k, v in job_kwargs.items() if k in accepted}
                         task.job_func(**kwargs)
                     except Exception as e:
+                        outcome["error"] = getattr(e, "public_message", type(e).__name__)
                         print(f"❌ SCHEDULER ERROR in {task.name}: {e}")
                         logger.exception(f"Error executing task {task_name}")
                 
@@ -260,6 +264,9 @@ class TaskRegistry:
                     print(f"❌ SCHEDULER TIMEOUT: {task.display_name} exceeded {_MAX_TASK_DURATION_SECONDS}s")
 
                 # Record execution timestamp even on timeout/error
+                task.last_error = (
+                    "Task timed out" if job_thread.is_alive() else outcome.get("error")
+                )
                 task.last_run = start_time
                 task.running = False
                     
@@ -365,6 +372,8 @@ class TaskRegistry:
                 "enabled": task.enabled,
                 "cron": task.cron_expr or task.default_cron,
                 "last_run": task.last_run.isoformat() if task.last_run else None,
+                "last_error": task.last_error,
+                "running": task.running,
                 "next_run": task.next_run.isoformat() if task.next_run else None,
                 "has_extra_config": task.has_extra_config,
                 "timezone": task.cron_timezone,

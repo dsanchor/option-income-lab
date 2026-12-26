@@ -1,5 +1,24 @@
 import type { RuleEvaluation } from "@/types/activity-detail";
 
+export interface PulseComponent {
+  baseline: number;
+  now: number;
+  change: number;
+  as_of: string;
+  direction: number;
+  level: number;
+  ask?: number | null;
+  mark?: number | null;
+}
+
+export interface IntradayPulse {
+  state: "improving" | "deteriorating" | "unchanged" | "mixed" | "unavailable";
+  level: number;
+  activity_id?: string;
+  baseline_at?: string;
+  components: Record<string, PulseComponent>;
+}
+
 export interface RecentActivityRef {
   activity?: string;
   timestamp?: string;
@@ -35,6 +54,7 @@ export interface AgentRow {
   dps_gap_cross_detected?: boolean | null;
   dps_gap_distance_trend?: "widening" | "narrowing" | null;
   pnl_pct?: number | null;
+  pulse?: IntradayPulse | null;
   // buy tracker
   entry_zone?: string | null;
   technical_triggers?: string[];
@@ -141,4 +161,5 @@ export interface DashboardStatusPayload {
   monitor_agent_enabled?: Record<string, boolean>;
   disabled_monitor_agents?: string[];
   latest_activity?: string | null;
+  pulse_signature?: string | null;
 }

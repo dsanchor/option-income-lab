@@ -5233,6 +5233,7 @@ def _build_dashboard_tables(
     all_alerts,
     all_activities,
     monitor_agent_enabled: Optional[Dict[str, bool]] = None,
+    pulse_documents: dict | None = None,
 ):
     """Build per-agent table data for the dashboard from CosmosDB data."""
     agent_tables = []
@@ -5452,6 +5453,38 @@ def _build_dashboard_tables(
                     import logging
                     logging.getLogger(__name__).warning(
                         "DPS delta lookup failed for %s: %s", key, e)
+                from src.intraday_pulse import compare_pulse, current_moneyness
+
+                pulse_doc = (pulse_documents or {}).get(base_symbol, {})
+                record = (pulse_doc.get("records") or {}).get(position.get("position_id"), {})
+                baseline = record.get("baseline") or {}
+                identity = {
+                    "symbol": base_symbol,
+                    "position_id": position.get("position_id"),
+                    "option_type": row["option_type"],
+                    "strike": strike,
+                    "expiration": position.get("expiration"),
+                }
+                if (
+                    dec.get("id") and baseline.get("activity_id") == dec.get("id")
+                    and record.get("identity") == identity
+                ):
+                    pulse = compare_pulse(
+                        identity=identity, baseline=baseline,
+                        evidence=record.get("evidence") or {},
+                        now=datetime.now(timezone.utc),
+                    )
+                    row["pulse"] = pulse
+                    components = pulse.get("components", {})
+                    if "price" in components:
+                        up = components["price"]["now"]
+                        row["underlying_price"] = up
+                        row["strike_pct"] = (up - strike) / strike * 100
+                        row["moneyness"] = current_moneyness(up, strike, row["option_type"])
+                    if "delta" in components:
+                        row["delta"] = components["delta"]["now"]
+                    if "pnl_pct" in components:
+                        row["pnl_pct"] = components["pnl_pct"]["now"]
             else:
                 dec = latest_by_key.get(key, {})
                 if agent_key == "buy_tracker":
@@ -5569,6 +5602,7 @@ async def api_dashboard_status(request: Request):
         agents[agent_type] = status.get("last_run")
 
     latest_activity = None
+    pulse_signature = None
     cosmos = getattr(request.app.state, "cosmos", None)
     monitor_agent_enabled = _monitor_agent_enabled_map(
         _effective_monitor_agent_config(scheduler, cosmos)
@@ -5580,6 +5614,21 @@ async def api_dashboard_status(request: Request):
                 latest_activity = recent[0].get("timestamp")
         except Exception:  # pragma: no cover - defensive
             pass
+        if (
+            hasattr(cosmos, "get_intraday_pulse_documents")
+            and (monitor_agent_enabled.get("open_call_monitor", True)
+                 or monitor_agent_enabled.get("open_put_monitor", True))
+        ):
+            try:
+                from src.intraday_pulse import pulse_status_signature
+
+                pulse_signature = pulse_status_signature(
+                    cosmos.get_intraday_pulse_documents(),
+                    monitor_agent_enabled,
+                    datetime.now(timezone.utc),
+                )
+            except Exception:  # pragma: no cover - defensive
+                logger.warning("Unable to load pulse status", exc_info=True)
     return JSONResponse({
         "agents": agents,
         "agent_statuses": agent_statuses,
@@ -5589,6 +5638,7 @@ async def api_dashboard_status(request: Request):
             name for name, enabled in monitor_agent_enabled.items() if not enabled
         ],
         "latest_activity": latest_activity,
+        "pulse_signature": pulse_signature,
     })
 
 
@@ -5646,12 +5696,19 @@ def _compute_dashboard_data(
             for p in active_positions if p.get("type") == "put"
         )
 
+    pulse_documents = {}
+    if hasattr(cosmos, "get_intraday_pulse_documents"):
+        try:
+            pulse_documents = cosmos.get_intraday_pulse_documents()
+        except Exception:
+            logger.warning("Unable to load intraday pulses", exc_info=True)
     agent_tables, grand_totals = _build_dashboard_tables(
         cosmos,
         all_symbols,
         all_alerts,
         all_activities,
         monitor_agent_enabled,
+        pulse_documents,
     )
 
     # Annualized RoC on currently-open positions (income currently working).
@@ -7782,6 +7839,20 @@ async def api_trigger_option_timing(request: Request):
     return JSONResponse({**result, "status": "queued"})
 
 
+@app.post("/api/trigger/intraday_pulse")
+async def api_trigger_intraday_pulse(request: Request):
+    scheduler = getattr(request.app.state, "scheduler", None)
+    registry = getattr(scheduler, "registry", None)
+    if (registry is None or not getattr(scheduler, "running", True)
+            or getattr(registry, "_shutdown", False)
+            or registry.get_task("intraday_pulse") is None):
+        return JSONResponse({"error": "Scheduler not running"}, status_code=503)
+    result = registry.trigger_task_now("intraday_pulse")
+    if not result.get("success"):
+        return JSONResponse({"error": result.get("message", "Failed to queue pulse")}, status_code=400)
+    return JSONResponse({**result, "status": "queued"})
+
+
 @app.get("/api/health/best-options")
 async def api_health_best_options(request: Request):
     """Best Options cache health observability (§5). Always returns HTTP 200
@@ -8719,6 +8790,10 @@ def _build_settings_config_context(
     option_timing_cfg = dict(_load_config().get("option_timing", {}))
     option_timing_cfg.update(config.get("option_timing", {}))
     option_timing = tasks_by_name.get("option_timing", {})
+    from src.intraday_pulse import DEFAULT_CRON as pulse_default_cron
+    pulse_cfg = dict(_load_config().get("intraday_pulse", {}))
+    pulse_cfg.update(config.get("intraday_pulse", {}))
+    pulse_task = tasks_by_name.get("intraday_pulse", {})
 
     sp = tasks_by_name.get("symbol_pricing", {})
     sp_enabled = sp.get("enabled", True)
@@ -8754,6 +8829,12 @@ def _build_settings_config_context(
         "saved": saved or [],
         "server_time": _format_time(_local_now()),
         "scheduler_tasks": scheduler_tasks,  # NEW: unified task list for template
+        "intraday_pulse_enabled": pulse_task.get("enabled", pulse_cfg.get("enabled", True)),
+        "intraday_pulse_cron": pulse_task.get("cron", pulse_cfg.get("cron", pulse_default_cron)),
+        "intraday_pulse_last_run": fmt_time(pulse_task.get("last_run")),
+        "intraday_pulse_next_run": fmt_time(pulse_task.get("next_run")),
+        "intraday_pulse_last_run_iso": to_iso(pulse_task.get("last_run")),
+        "intraday_pulse_next_run_iso": to_iso(pulse_task.get("next_run")),
         "option_timing_enabled": option_timing.get(
             "enabled", option_timing_cfg.get("enabled", True)
         ),
@@ -8853,6 +8934,16 @@ def _apply_settings_config(request: Request, cosmos, form) -> List[str]:
     saved: List[str] = []
 
     # Validate before any section can persist changes.
+    pulse_enabled = form.get("intraday_pulse_enabled", None)
+    pulse_cron = form.get("intraday_pulse_cron", None)
+    if pulse_cron is not None:
+        pulse_cron = str(pulse_cron).strip()
+        if not pulse_cron:
+            raise ValueError("Intraday Pulse cron expression must not be blank")
+        try:
+            croniter(pulse_cron)
+        except (ValueError, KeyError) as exc:
+            raise ValueError("Invalid Intraday Pulse cron expression") from exc
     option_timing_enabled_value = form.get("option_timing_enabled", None)
     option_timing_cron_value = form.get("option_timing_cron", None)
     option_timing_requested = (
@@ -9162,6 +9253,30 @@ def _apply_settings_config(request: Request, cosmos, form) -> List[str]:
             scheduler.registry.update_task_enabled(
                 "option_timing", option_timing_cfg["enabled"], scheduler.config
             )
+
+    if pulse_enabled is not None or pulse_cron is not None:
+        from src.intraday_pulse import DEFAULT_CRON
+
+        config = _load_config()
+        cosmos_settings = _load_settings_from_cosmos(cosmos) or {}
+        pulse_cfg = dict(config.get("intraday_pulse", {}))
+        pulse_cfg.update(cosmos_settings.get("intraday_pulse", {}))
+        pulse_cfg.setdefault("enabled", True)
+        pulse_cfg.setdefault("cron", DEFAULT_CRON)
+        if pulse_enabled is not None:
+            pulse_cfg["enabled"] = pulse_enabled == "true"
+        if pulse_cron is not None:
+            pulse_cfg["cron"] = pulse_cron
+        if cosmos:
+            cosmos_settings["intraday_pulse"] = dict(pulse_cfg)
+            _save_settings_to_cosmos(cosmos, cosmos_settings)
+        config["intraday_pulse"] = dict(pulse_cfg)
+        _write_config(config)
+        saved.append("Intraday Pulse")
+        scheduler = getattr(request.app.state, "scheduler", None)
+        if scheduler is not None and getattr(scheduler, "registry", None) is not None:
+            scheduler.registry.reschedule("intraday_pulse", pulse_cfg["cron"], scheduler.config)
+            scheduler.registry.update_task_enabled("intraday_pulse", pulse_cfg["enabled"], scheduler.config)
 
     # Symbol Pricing settings
     sp_enabled = form.get("sp_enabled") == "true"

@@ -110,6 +110,10 @@ option_timing:
   enabled: true
   cron: "0 14,17,20 * * 1-5"  # Explicit UTC; current session, DST-aware inputs
 
+intraday_pulse:
+  enabled: true
+  cron: "*/10 15-21 * * 1-5"  # Existing scheduler timezone
+
 symbol_pricing:
   enabled: true
   cron: "0 9-23 * * 1-5"  # Hourly, 09:00–23:00 UTC, Mon–Fri

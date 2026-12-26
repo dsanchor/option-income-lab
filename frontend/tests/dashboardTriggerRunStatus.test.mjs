@@ -71,6 +71,8 @@ describe("dashboard trigger run-status contract", () => {
   it("includes aggregated execution state in the auto-refresh signature", () => {
     assert.match(autoRefresh, /s: data\.agent_statuses \?\? \{\}/);
     assert.match(autoRefresh, /g: data\.monitor_agent_enabled \?\? \{\}/);
+    assert.match(autoRefresh, /p: data\.pulse_signature \?\? null/);
+    assert.doesNotMatch(autoRefresh, /Math\.floor\(Date\.now\(\)/);
   });
 
   it("shares typed run and dashboard status payload contracts", () => {

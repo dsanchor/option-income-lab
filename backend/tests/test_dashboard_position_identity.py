@@ -146,6 +146,50 @@ def test_two_same_contract_positions_keep_separate_latest_monitor_data():
     assert by_id["pos-b"]["recent_activities"][0]["id"] == "activity-pos-b"
 
 
+def test_pulse_is_bound_to_latest_monitor_activity():
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    baseline_time = (now - timedelta(minutes=10)).isoformat()
+    quote_time = (now - timedelta(minutes=1)).isoformat()
+    position = _position("pos-a")
+    activity = _activity("pos-a", baseline_time, risk="LOW", price=490)
+    activity["moneyness"] = "OTM"
+    identity = {
+        "symbol": "MSFT", "position_id": "pos-a", "option_type": "call",
+        "strike": 500.0, "expiration": "2026-10-16",
+    }
+    pulse_docs = {"MSFT": {"records": {"pos-a": {
+        "identity": identity,
+        "baseline": {**identity, "activity_id": activity["id"], "timestamp": baseline_time,
+                     "underlying_price": 490},
+        "evidence": {"price": {"value": 500, "as_of": quote_time}},
+    }}}}
+
+    def row(activities):
+        tables, _ = _build_dashboard_tables(
+            _Snapshots({}), [_symbol(position)], [], activities, pulse_documents=pulse_docs,
+        )
+        return next(t["rows"][0] for t in tables if t["key"] == "open_call_monitor")
+
+    current = row([activity])
+    assert current["underlying_price"] == 500
+    assert current["pulse"]["state"] == "deteriorating"
+    assert current["moneyness"] == "ATM"
+    assert current["assignment_risk"] == "LOW"
+    newer = {**activity, "id": "new-activity", "timestamp": now.isoformat(),
+             "underlying_price": 491}
+    reset = row([activity, newer])
+    assert reset.get("pulse") is None
+    assert reset["underlying_price"] == 491
+    pulse_docs["MSFT"]["records"]["pos-a"]["evidence"]["price"]["as_of"] = (
+        now - timedelta(minutes=30)
+    ).isoformat()
+    stale = row([activity])
+    assert stale["underlying_price"] == 490
+    assert stale["moneyness"] == "OTM"
+
+
 def test_missing_position_data_stays_explicit_and_is_not_borrowed():
     rows = _monitor_rows(
         [_position("pos-a"), _position("pos-b")],

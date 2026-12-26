@@ -488,6 +488,14 @@ class OptionsAgentScheduler:
         """Calculate and atomically publish deterministic timing, without AI."""
         _run_async(self._run_option_timing_async())
 
+    def run_intraday_pulse_job(self):
+        from .intraday_pulse_job import run_intraday_pulse
+        from .options_chain_cache import get_options_chain_cache
+
+        _run_async(run_intraday_pulse(
+            self.cosmos, get_options_chain_cache(), config=self.config,
+        ))
+
     async def _run_option_timing_async(self):
         if not self.config.config.get("option_timing", {}).get("enabled", True):
             return
@@ -865,6 +873,11 @@ class OptionsAgentScheduler:
             option_timing_cron,
             self.run_option_timing_job,
             cron_timezone="UTC",
+        )
+        from .intraday_pulse import DEFAULT_CRON as intraday_pulse_cron
+        self.registry.register(
+            "intraday_pulse", "Intraday Pulse", "intraday_pulse",
+            intraday_pulse_cron, self.run_intraday_pulse_job,
         )
         self.registry.register(
             "price_forecast",
