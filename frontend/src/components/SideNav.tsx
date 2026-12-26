@@ -101,7 +101,7 @@ function Brand({ collapsed = false }: { collapsed?: boolean }) {
       </span>
       {!collapsed && (
         <span className="flex min-w-0 flex-col leading-tight">
-          <span className="whitespace-nowrap text-[0.95rem] font-semibold text-gradient">Portfolio Income Lab</span>
+          <span className="whitespace-normal text-[0.95rem] font-semibold text-gradient">Portfolio Income Lab</span>
           <span className="text-[0.65rem] font-normal text-text-muted">DGI, Dividends &amp; Options</span>
         </span>
       )}
