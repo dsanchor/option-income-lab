@@ -95,13 +95,13 @@ const navItem = (active: boolean) =>
 
 function Brand({ collapsed = false }: { collapsed?: boolean }) {
   return (
-    <Link href="/dashboard" title={collapsed ? "Portfolio Income Lab" : undefined} className="group flex min-w-0 items-center gap-2.5 no-underline">
+    <Link href="/dashboard" title={collapsed ? "Income Lab" : undefined} className="group flex min-w-0 items-center gap-2.5 no-underline">
       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-[image:var(--grad-blue)] text-white shadow-[var(--shadow-glow-blue)] transition-transform group-hover:scale-105">
         <FlaskConical size={17} />
       </span>
       {!collapsed && (
         <span className="flex min-w-0 flex-col leading-tight">
-          <span className="whitespace-normal text-[0.95rem] font-semibold text-gradient">Portfolio Income Lab</span>
+          <span className="whitespace-nowrap text-[0.95rem] font-semibold text-gradient">Income Lab</span>
           <span className="text-[0.65rem] font-normal text-text-muted">DGI, Dividends &amp; Options</span>
         </span>
       )}
