@@ -63,6 +63,26 @@ test("forecast proxy passes scenario unchanged and preserves backend validation 
   assert.deepEqual(await response.json(), detail);
 });
 
+test("historical scenario proxy preserves lookback and account selection", async () => {
+  const request = { year: 2026, lookback: 5, account_ids: ["a", "b"], holdings: [] };
+  const result = { options: { average_income_eur: 120 }, dividend_deductions: { available: false } };
+  const route = loadProxy(async (url, options) => {
+    assert.equal(url, "http://projection-backend/api/economics/projection/scenario-summary");
+    assert.equal(options.method, "POST");
+    assert.deepEqual(JSON.parse(options.body), request);
+    return Response.json(result);
+  });
+  const response = await route.POST(
+    new Request("http://frontend/api/economics/projection/scenario-summary", {
+      method: "POST",
+      body: JSON.stringify(request),
+    }),
+    context("scenario-summary"),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), result);
+});
+
 test("unsupported projection operations cannot reach the backend", async () => {
   let calls = 0;
   const route = loadProxy(async () => {

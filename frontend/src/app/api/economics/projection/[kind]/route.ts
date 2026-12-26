@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 
 async function proxy(req: Request, context: { params: Promise<{ kind: string }> }) {
   const { kind } = await context.params;
-  if (!["reference", "forecast", "history-summary"].includes(kind)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!["reference", "forecast", "history-summary", "scenario-summary"].includes(kind)) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if ((kind === "reference" && req.method !== "GET") || (kind !== "reference" && req.method !== "POST")) {
     return NextResponse.json({ error: "Method not allowed" }, { status: 405 });
   }

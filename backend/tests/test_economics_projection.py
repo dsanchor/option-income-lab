@@ -79,6 +79,104 @@ def test_history_complete_years_and_income_weighted_growth():
     assert 2019 not in history_from_frame(frame, 2024)
 
 
+def test_price_history_uses_complete_year_closes_and_minor_unit_normalization():
+    import pandas as pd
+
+    from src.projection_history import history_and_closes_from_frame, summarize_prices
+
+    idx = pd.date_range("2020-01-01", "2025-12-31", freq="D")
+    frame = pd.DataFrame({"Dividends": 0.0, "Close": 10000.0}, index=idx)
+    frame.loc["2025-12-31", "Close"] = 20000
+    _, closes = history_and_closes_from_frame(frame, 2026)
+    result = summarize_prices([{
+        "quantity": 10, "fx": .8, "currency": "GBP", "quote_currency": "GBp",
+        "annual_close": closes,
+    }], 2026)["3"]
+    assert result["cagr"] == pytest.approx(2 ** (1 / 3) - 1)
+    assert result["covered_symbols"] == result["total_symbols"] == 1
+    assert 2025 in closes and closes[2025] == 20000
+
+
+def test_price_history_does_not_use_early_year_close_when_year_end_prices_are_missing():
+    import pandas as pd
+
+    from src.projection_history import history_and_closes_from_frame
+
+    index = pd.date_range("2020-01-01", "2025-12-31", freq="D")
+    frame = pd.DataFrame({"Dividends": 0.0, "Close": 100.0}, index=index)
+    frame.loc["2025-12-01":, "Close"] = float("nan")
+    annual, closes = history_and_closes_from_frame(frame, 2026)
+    assert 2025 in annual
+    assert 2025 not in closes
+
+
+@pytest.mark.parametrize("lookback", [3, 5, 10])
+def test_option_average_includes_observed_zero_flow_years(lookback):
+    from src.projection_history import summarize_options_income
+
+    result = summarize_options_income(
+        {year: 10 for year in range(2016, 2026) if year != 2024},
+        current_year=2026,
+        lookback=lookback,
+        observed_start_year=2016,
+        observed_end_year=2025,
+        has_option_flows=True,
+    )
+    assert result["covered"] is True
+    assert result["annual_income_eur"][2024] == 0
+    assert result["average_income_eur"] == pytest.approx(10 * (lookback - 1) / lookback)
+
+
+def test_option_history_requires_full_observed_window_and_preserves_negative_evidence():
+    from src.projection_history import summarize_options_income
+
+    partial = summarize_options_income(
+        {2025: 120}, current_year=2026, lookback=3,
+        observed_start_year=2024, observed_end_year=2025, has_option_flows=True,
+    )
+    assert partial["covered"] is False
+    assert partial["average_income_eur"] is None
+
+    negative = summarize_options_income(
+        {2023: -30, 2024: -10, 2025: -20}, current_year=2026, lookback=3,
+        observed_start_year=2023, observed_end_year=2025, has_option_flows=True,
+    )
+    assert negative["average_income_eur"] is None
+    assert negative["negative_average"] is True
+    assert negative["annual_income_eur"] == {2023: -30, 2024: -10, 2025: -20}
+
+
+def test_dividend_deductions_require_explicit_withholding_and_include_fees():
+    from src.projection_history import summarize_dividend_deductions
+
+    complete = [{
+        "id": f"d{year}", "txn_type": "DIVIDEND", "account_id": "a",
+        "trade_date": f"{year}-06-01", "gross": {"eur_amount": "100"},
+        "net": {"eur_amount": "80"},
+        "withholding": {
+            "source": {"amount_eur": "10"},
+            "destination": {"amount_eur": "5"},
+        },
+    } for year in (2023, 2024, 2025)]
+    result = summarize_dividend_deductions(
+        complete, current_year=2026, lookback=3, account_ids=["a"],
+        observed_start_year=2023, observed_end_year=2025,
+    )
+    assert result["available"] is True
+    assert result["rate"] == pytest.approx(.2)
+    assert result["withholding_eur"] == pytest.approx(45)
+    assert result["fees_and_other_eur"] == pytest.approx(15)
+
+    complete[1]["withholding"] = None
+    missing = summarize_dividend_deductions(
+        complete, current_year=2026, lookback=3, account_ids=["a"],
+        observed_start_year=2023, observed_end_year=2025,
+    )
+    assert missing["available"] is False
+    assert missing["rate"] is None
+    assert missing["invalid_rows"] == 1
+
+
 def test_forecast_api_validation():
     from fastapi.testclient import TestClient
 
@@ -166,6 +264,126 @@ def test_reference_storage_failure(monkeypatch):
     monkeypatch.setattr(app_module, "_get_cosmos", unavailable)
     response = TestClient(app_module.app).get("/api/economics/projection/reference")
     assert response.status_code == 503
+
+
+def test_scenario_summary_uses_account_scoped_ledger_and_observed_zero_options(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from src.portfolio import cosmos_portfolio, cosmos_securities
+    from web import app as app_module
+
+    year = datetime.now(timezone.utc).year
+    movements = [
+        {"id": "buy-start", "txn_type": "BUY", "account_id": "acct-a", "trade_date": f"{year - 3}-01-01"},
+        {"id": "sell-end", "txn_type": "SELL", "account_id": "acct-a", "trade_date": f"{year - 1}-12-01"},
+        {"id": "other-account", "txn_type": "BUY", "account_id": "acct-b", "trade_date": f"{year - 3}-01-01"},
+    ]
+    movements.extend({
+        "id": f"div-{dividend_year}", "txn_type": "DIVIDEND", "account_id": "acct-a",
+        "trade_date": f"{dividend_year}-06-01", "gross": {"eur_amount": "100"},
+        "net": {"eur_amount": "80"},
+        "withholding": {
+            "source": {"amount_eur": "15"}, "destination": {"amount_eur": "0"},
+        },
+    } for dividend_year in range(year - 3, year))
+
+    class Portfolio:
+        def __init__(self, *_args):
+            pass
+
+        def get_all_movements_for_holdings(self):
+            return movements
+
+    class Securities:
+        def __init__(self, *_args):
+            pass
+
+        def list_securities(self):
+            return []
+
+    cosmos = SimpleNamespace(
+        portfolio_container=object(), container=object(), get_all_symbols=lambda: [],
+    )
+    monkeypatch.setattr(app_module, "_get_cosmos", lambda _: cosmos)
+    monkeypatch.setattr(cosmos_portfolio, "CosmosPortfolioService", Portfolio)
+    monkeypatch.setattr(cosmos_securities, "CosmosSecuritiesService", Securities)
+    response = TestClient(app_module.app).post(
+        "/api/economics/projection/scenario-summary",
+        json={"year": year, "lookback": 3, "account_ids": ["acct-a"], "holdings": []},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["ledger"]["movement_count"] == 5
+    assert result["options"]["average_income_eur"] == 0
+    assert result["options"]["no_option_flows"] is True
+    assert result["options"]["observed_start_year"] == year - 3
+    assert result["options"]["observed_end_year"] == year - 1
+    assert result["dividend_deductions"]["available"] is True
+    assert result["dividend_deductions"]["rate"] == pytest.approx(.2)
+
+
+@pytest.mark.parametrize("outside_window", [False, True])
+def test_scenario_summary_only_blocks_on_invalid_option_amounts_in_window(monkeypatch, outside_window):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from src.portfolio import cosmos_portfolio, cosmos_securities
+    from web import app as app_module
+
+    year = datetime.now(timezone.utc).year
+    option_year = year - 4 if outside_window else year - 1
+    movements = [
+        {"id": "window-start", "txn_type": "BUY", "account_id": "acct-a", "trade_date": f"{year - 3}-01-01"},
+        {"id": "window-end", "txn_type": "BUY", "account_id": "acct-a", "trade_date": f"{year - 1}-12-01"},
+        {
+            "id": "option-missing-net",
+            "txn_type": "CALL_SELL",
+            "account_id": "acct-a",
+            "trade_date": f"{option_year}-06-01",
+        },
+    ]
+
+    class Portfolio:
+        def __init__(self, *_args):
+            pass
+
+        def get_all_movements_for_holdings(self):
+            return movements
+
+    class Securities:
+        def __init__(self, *_args):
+            pass
+
+        def list_securities(self):
+            return []
+
+    cosmos = SimpleNamespace(
+        portfolio_container=object(), container=object(), get_all_symbols=lambda: [],
+    )
+    monkeypatch.setattr(app_module, "_get_cosmos", lambda _: cosmos)
+    monkeypatch.setattr(cosmos_portfolio, "CosmosPortfolioService", Portfolio)
+    monkeypatch.setattr(cosmos_securities, "CosmosSecuritiesService", Securities)
+    monkeypatch.setattr(app_module, "_build_economics_report", lambda *_args, **_kwargs: {"monthly": []})
+    monkeypatch.setattr(
+        app_module,
+        "build_option_position_linkage",
+        lambda *_args, **_kwargs: {"scoped_option_moves_by_position_id": {}},
+    )
+    response = TestClient(app_module.app).post(
+        "/api/economics/projection/scenario-summary",
+        json={"year": year, "lookback": 3, "account_ids": ["acct-a"], "holdings": []},
+    )
+    assert response.status_code == 200
+    options = response.json()["options"]
+    assert options["covered"] is outside_window
+    assert options["average_income_eur"] == (0 if outside_window else None)
+    assert options["invalid_amount_movements"] == (0 if outside_window else 1)
+    assert options["unlinked_movements"] == (0 if outside_window else 1)
 
 
 def test_history_batches_cover_all_unique_provider_symbols(monkeypatch):

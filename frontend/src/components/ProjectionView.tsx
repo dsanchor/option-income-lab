@@ -6,11 +6,33 @@ import EconomicsTabs from "@/components/EconomicsTabs";
 import MultiSelect from "@/components/MultiSelect";
 import StatCard from "@/components/StatCard";
 import { mergeHistoryBatch } from "@/lib/projectionHistory";
-import { accountScopedUrl, projectionDefaults as defaults, restoreProjectionScenario, validProjectionDraft } from "@/lib/projectionSettings";
+import {
+  accountScopeKey,
+  accountScopedUrl,
+  confirmSavedProvenance,
+  initialProjectionProvenance,
+  invalidateAutoProvenance,
+  isCurrentProjectionRequest,
+  legacyProjectionStorageKey,
+  markProjectionFieldManual,
+  projectionDefaults as defaults,
+  projectionStorageKey,
+  requiredProjectionFields,
+  restoreProjectionState,
+  seedHistoricalScenario,
+  validProjectionDraft,
+} from "@/lib/projectionSettings";
 import { listAccounts } from "@/lib/portfolio-api";
 import { getAccountName } from "@/lib/accountDisplay";
 import type { BrokerAccount } from "@/types/portfolio";
-import type { ProjectionReference, ProjectionRow, ProjectionScenario } from "@/types/projection";
+import type {
+  ProjectionField,
+  ProjectionProvenance,
+  ProjectionReference,
+  ProjectionRow,
+  ProjectionScenario,
+  ProjectionScenarioSummary,
+} from "@/types/projection";
 
 const fields: { key: keyof ProjectionScenario; label: string; percent?: boolean }[] = [
   { key: "invested", label: "Initial invested portfolio (€)" },
@@ -21,7 +43,7 @@ const fields: { key: keyof ProjectionScenario; label: string; percent?: boolean 
   { key: "dividend_income", label: "Initial annual gross dividends (€)" },
   { key: "new_purchase_yield", label: "Gross dividend yield on new purchases (%)", percent: true },
   { key: "dividend_growth", label: "Annual organic dividend growth (%)", percent: true },
-  { key: "tax_drag", label: "Effective dividend tax drag (%)", percent: true },
+  { key: "tax_drag", label: "Effective dividend deductions (withholding + fees as recorded) (%)", percent: true },
   { key: "options_income", label: "Annual net options income (€)" },
   { key: "options_growth", label: "Annual net options income growth (%)", percent: true },
   { key: "dividend_reinvest", label: "Net dividends reinvested (%)", percent: true },
@@ -36,6 +58,8 @@ const buttonClass = "rounded-[var(--radius)] border border-border px-4 py-2 text
 
 export default function ProjectionView() {
   const [scenario, setScenario] = useState<ProjectionScenario>(defaults);
+  const [provenance, setProvenance] = useState<ProjectionProvenance>(initialProjectionProvenance);
+  const [legacyNeedsConfirmation, setLegacyNeedsConfirmation] = useState(false);
   const [ready, setReady] = useState(false);
   const [accountIds, setAccountIds] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<BrokerAccount[]>([]);
@@ -44,72 +68,144 @@ export default function ProjectionView() {
   const [referenceError, setReferenceError] = useState("");
   const [busy, setBusy] = useState(false);
   const [horizon, setHorizon] = useState("5");
+  const [scenarioSummary, setScenarioSummary] = useState<ProjectionScenarioSummary | null>(null);
+  const [loadedLookback, setLoadedLookback] = useState<3 | 5 | 10 | null>(null);
   const [rows, setRows] = useState<ProjectionRow[]>([]);
   const [forecastError, setForecastError] = useState("");
   const requestId = useRef(0);
   const forecastId = useRef(0);
+  const scopeRef = useRef("");
   const [drafts, setDrafts] = useState<Partial<Record<keyof ProjectionScenario, string>>>({});
 
   useEffect(() => {
     /* Restore browser-only state after hydration. */
     /* eslint-disable react-hooks/set-state-in-effect */
     try {
-      const saved = localStorage.getItem("economics-projection-v1");
-      if (saved) setScenario(restoreProjectionScenario(JSON.parse(saved)));
+      const ids = new URLSearchParams(window.location.search).get("account_id")?.split(",").filter(Boolean) ?? [];
+      const scopeKey = accountScopeKey(ids);
+      scopeRef.current = scopeKey;
+      setAccountIds(ids);
+      const saved = localStorage.getItem(projectionStorageKey) ?? localStorage.getItem(legacyProjectionStorageKey);
+      if (saved) {
+        const restored = restoreProjectionState(JSON.parse(saved), scopeKey);
+        setScenario(restored.scenario);
+        setProvenance(restored.provenance);
+        setLegacyNeedsConfirmation(restored.legacyNeedsConfirmation);
+      }
     } catch { /* Ignore invalid local settings. */ }
-    setAccountIds(new URLSearchParams(window.location.search).get("account_id")?.split(",").filter(Boolean) ?? []);
     listAccounts().then((r) => setAccounts(r.accounts)).catch(() => setAccountsError("Accounts unavailable; manual scenarios remain available."));
     setReady(true);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
   useEffect(() => {
     try {
-      if (ready) localStorage.setItem("economics-projection-v1", JSON.stringify(scenario));
+      if (ready) {
+        localStorage.setItem(projectionStorageKey, JSON.stringify({
+          version: 2, scenario, provenance, scopeKey: accountScopeKey(accountIds), legacyNeedsConfirmation,
+        }));
+        localStorage.removeItem(legacyProjectionStorageKey);
+      }
     } catch { /* Storage may be disabled. */ }
-  }, [ready, scenario]);
+  }, [accountIds, legacyNeedsConfirmation, provenance, ready, scenario]);
 
-  const loadReference = useCallback(async (withHistory: boolean, previous: ProjectionReference | null = null) => {
+  const loadReference = useCallback(async () => {
+    const scope = [...accountIds];
+    const scopeKey = accountScopeKey(scope);
     const id = ++requestId.current;
     setBusy(true);
     setReferenceError("");
     try {
       const query = new URLSearchParams();
-      if (accountIds.length) query.set("account_id", accountIds.join(","));
-      if (withHistory) {
-        query.set("history", "true");
-        query.set("history_offset", String(previous?.history_next_offset ?? 0));
-      }
+      if (scope.length) query.set("account_id", scope.join(","));
       const response = await fetch(`/api/economics/projection/reference?${query}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Reference unavailable");
-      let next = data as ProjectionReference;
-      if (withHistory) {
-        next = mergeHistoryBatch(previous, next);
-        const summaryResponse = await fetch("/api/economics/projection/history-summary", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            year: next.history_year,
-            holdings: next.holdings.map(({ quantity, fx, annual }) => ({ quantity, fx, annual })),
-          }),
-        });
-        if (!summaryResponse.ok) throw new Error("Historical summary unavailable. Retry loading history.");
-        const summary = await summaryResponse.json();
-        next = { ...next, history: summary.history };
-      }
-      if (id === requestId.current) setReference(next);
+      if (!isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) return;
+      setReference(data as ProjectionReference);
     } catch (error) {
-      if (id === requestId.current) setReferenceError(error instanceof Error ? error.message : "Reference unavailable");
-    } finally { if (id === requestId.current) setBusy(false); }
+      if (isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) {
+        setReferenceError(error instanceof Error ? error.message : "Reference unavailable");
+      }
+    } finally {
+      if (isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) setBusy(false);
+    }
   }, [accountIds]);
   useEffect(() => {
     const requestCounter = requestId;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (ready) { setReference(null); void loadReference(false); }
+    if (ready) { setReference(null); void loadReference(); }
     return () => { requestCounter.current++; };
   }, [loadReference, ready]);
 
+  async function loadHistoricalScenario() {
+    const scope = [...accountIds];
+    const scopeKey = accountScopeKey(scope);
+    const lookback = Number(horizon) as 3 | 5 | 10;
+    const id = ++requestId.current;
+    forecastId.current++;
+    setBusy(true);
+    setReferenceError("");
+    setForecastError("");
+    setScenarioSummary(null);
+    setLoadedLookback(null);
+    try {
+      let merged: ProjectionReference | null = null;
+      let offset: number | null = 0;
+      while (offset != null) {
+        const query = new URLSearchParams({ history: "true", history_offset: String(offset) });
+        if (scope.length) query.set("account_id", scope.join(","));
+        const response = await fetch(`/api/economics/projection/reference?${query}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Historical reference unavailable.");
+        if (!isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) return;
+        const incoming = data as ProjectionReference;
+        merged = mergeHistoryBatch(merged, incoming);
+        setReference(merged);
+        offset = incoming.history_next_offset;
+      }
+      if (!merged) throw new Error("Historical reference unavailable.");
+      const summaryResponse = await fetch("/api/economics/projection/scenario-summary", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          year: merged.history_year,
+          lookback,
+          account_ids: scope,
+          holdings: merged.holdings.map((holding) => ({
+            quantity: holding.quantity,
+            fx: holding.fx,
+            annual: holding.annual,
+            annual_close: holding.annual_close,
+            currency: holding.currency,
+            quote_currency: holding.quote_currency,
+            dividend_eligible: holding.dividend_eligible,
+          })),
+        }),
+      });
+      const summary = await summaryResponse.json();
+      if (!summaryResponse.ok) throw new Error(summary.error || "Historical scenario unavailable.");
+      if (!isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) return;
+      const scenarioHistory = summary as ProjectionScenarioSummary;
+      const seeded = seedHistoricalScenario(scenario, merged, scenarioHistory, lookback);
+      setReference({ ...merged, history: scenarioHistory.history });
+      setScenarioSummary(scenarioHistory);
+      setLoadedLookback(lookback);
+      setScenario(seeded.scenario);
+      setProvenance(seeded.provenance);
+      setLegacyNeedsConfirmation(false);
+      setDrafts({});
+      setRows([]);
+    } catch (error) {
+      if (isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) {
+        setReferenceError(error instanceof Error ? error.message : "Historical scenario unavailable.");
+      }
+    } finally {
+      if (isCurrentProjectionRequest(id, requestId.current, scopeKey, scopeRef.current)) setBusy(false);
+    }
+  }
+
   async function calculate() {
+    if (invalidDrafts || requiredMissing.length) return;
     const id = ++forecastId.current;
     setForecastError("");
     try {
@@ -123,12 +219,14 @@ export default function ProjectionView() {
     forecastId.current++;
     setRows([]);
     setScenario((previous) => ({ ...previous, [key]: value }));
+    if (key !== "years") setProvenance((previous) => markProjectionFieldManual(previous, key as ProjectionField));
   }
   const history = reference?.history[horizon];
   const coveredValue = reference?.holdings.reduce((sum, h) => sum + (h.value_eur ?? 0), 0) ?? 0;
   const allPriced = !!reference?.holdings.length && reference.holdings.every((h) => h.value_eur != null);
-  const historicalIncome = history?.covered_income_eur ?? 0;
   const invalidDrafts = Object.values(drafts).some((raw) => raw != null && !validProjectionDraft(raw));
+  const missingRequired = requiredProjectionFields(scenario, provenance, (reference?.holdings.length ?? 0) > 0);
+  const requiredMissing = missingRequired;
   const terminal = rows.at(-1);
   const initialAvailable = (scenario.dividend_income * (1 - scenario.tax_drag) * (1 - scenario.dividend_reinvest)
     + scenario.options_income * (1 - scenario.options_reinvest)) / 12;
@@ -138,35 +236,84 @@ export default function ProjectionView() {
     <section className={cardClass}>
       <h2 className="text-lg font-semibold">Current holdings reference</h2>
       <p className="text-sm text-text-muted">Today’s ledger holdings, not a reconstruction of past holdings. Market values use the existing pricing cache; cash is not reliably inferred and is editable below. Select accounts to scope the reference.</p>
-      <MultiSelect options={accounts.map((a) => ({ value: a.account_id, label: getAccountName(a.account_id, accounts) }))} selected={accountIds} onChange={(ids) => { window.history.replaceState(null, "", accountScopedUrl(window.location.href, ids)); setAccountIds(ids); }} allLabel="All accounts" />
-      <button className={buttonClass} disabled={busy} onClick={() => void loadReference(false)}>Refresh holdings</button>
+      <MultiSelect options={accounts.map((a) => ({ value: a.account_id, label: getAccountName(a.account_id, accounts) }))} selected={accountIds} onChange={(ids) => {
+        requestId.current++;
+        forecastId.current++;
+        scopeRef.current = accountScopeKey(ids);
+        window.history.replaceState(null, "", accountScopedUrl(window.location.href, ids));
+        setAccountIds(ids);
+        setReference(null);
+        setScenarioSummary(null);
+        setLoadedLookback(null);
+        setRows([]);
+        setProvenance((previous) => invalidateAutoProvenance(previous));
+      }} allLabel="All accounts" />
+      <button className={buttonClass} disabled={busy} onClick={() => {
+        forecastId.current++;
+        setRows([]);
+        setForecastError("");
+        setProvenance((previous) => invalidateAutoProvenance(previous));
+        setScenarioSummary(null);
+        setLoadedLookback(null);
+        setReference(null);
+        void loadReference();
+      }}>Refresh holdings</button>
       {accountsError && <p role="alert" className="text-accent-red">{accountsError}</p>}
       {referenceError && <p role="alert" className="text-accent-red">{referenceError} You can still enter assumptions manually.</p>}
       {busy && <p>Loading reference…</p>}
       {reference && <><p className="text-xs text-text-muted">Reference as of {new Date(reference.as_of).toLocaleString()} · known values {money(coveredValue)} {allPriced ? "" : "(partial; missing prices)"}</p>
         <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Security</th><th>Shares</th><th>FIFO cost</th><th>Current value</th><th>Price date / status</th></tr></thead><tbody>{reference.holdings.map((h) => <tr key={h.security_id}><td>{h.security_id}</td><td>{h.quantity}</td><td>{money(h.cost_eur)}</td><td>{money(h.value_eur)}</td><td>{h.price_date ?? "Unavailable"} {h.price_status ?? ""}</td></tr>)}</tbody></table></div>
         {!reference.holdings.length && <p>No positive holdings in this scope.</p>}
-        <button className={buttonClass} disabled={!allPriced} onClick={() => { setDrafts((d) => { const next = { ...d }; delete next.invested; return next; }); update("invested", coveredValue); }}>Use current market value</button>
+        <button className={buttonClass} disabled={!allPriced} onClick={() => {
+          forecastId.current++;
+          setDrafts((d) => { const next = { ...d }; delete next.invested; return next; });
+          setScenario((previous) => ({ ...previous, invested: coveredValue }));
+          setProvenance((previous) => ({
+            ...previous,
+            invested: { status: "current", detail: `Current cached market value as of ${reference.as_of}.` },
+          }));
+          setRows([]);
+        }}>Use current market value</button>
       </>}
     </section>
     <section className={cardClass}>
-      <h2 className="text-lg font-semibold">Historical dividend reference</h2>
-      <p className="text-sm text-text-muted">Yahoo gross dividends per share in provider units, complete calendar years only. Current quantities and one cached ECB FX rate per security are held fixed. Minor-unit quotes are excluded from EUR income until their dividend units can be verified. Splits, special dividends and provider gaps can distort growth; no past portfolio, deposits or realized return is reconstructed. No scrip value is treated as spendable cash.</p>
-      <div className="flex flex-wrap gap-3 items-center"><button className={buttonClass} disabled={busy || !reference} onClick={() => void loadReference(true, reference?.history_loaded && reference.history_next_offset != null ? reference : null)}>{reference?.history_loaded && reference.history_next_offset != null ? "Load more history" : reference?.history_loaded ? "Reload history" : "Load history"} (up to 30 symbols per batch; cached up to 1 hour)</button><label>Horizon <select className={inputClass} value={horizon} onChange={(e) => setHorizon(e.target.value)}>{[3, 5, 10].map((n) => <option key={n} value={n}>{n} years</option>)}</select></label></div>
-      {reference?.history_loaded && <><p className="text-sm">Fixed-holdings organic CAGR: <strong>{pct(history?.cagr)}</strong> ({history?.start_year}–{history?.end_year}); covered {history?.covered_symbols}/{history?.total_symbols} securities and {history?.covered_shares.toFixed(2)}/{history?.total_shares.toFixed(2)} shares. Covered end-year gross income {money(history?.covered_income_eur)}; uncovered income is unknown.</p>
-        <p className="text-sm">{reference.holdings.filter((h) => h.history_status === "pending").length} securities pending history. Load more until none remain; unavailable symbols remain explicitly marked.</p>
-        <p className="text-sm">Last complete-year gross income for the same covered securities: {money(historicalIncome)} (may be partial). Applying it replaces your scenario dividend assumptions.</p>
-        <button className={buttonClass} disabled={history?.cagr == null || history.cagr < -1 || history.cagr > 10} onClick={() => { if (!history || history.cagr == null) return; forecastId.current++; setDrafts((d) => { const next = { ...d }; delete next.dividend_income; delete next.dividend_growth; return next; }); setScenario((s) => ({ ...s, dividend_income: historicalIncome, dividend_growth: history.cagr! })); setRows([]); }}>Apply historical assumptions</button>
-        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Security / Yahoo</th><th>Provider quote currency</th><th>Annual DPS by complete year</th><th>3y</th><th>5y</th><th>10y</th><th>Coverage / FX date</th></tr></thead><tbody>{reference.holdings.map((h) => <tr key={h.security_id}><td>{h.ticker} / {h.provider_symbol ?? "—"}</td><td>{h.quote_currency ?? "Unknown"}</td><td>{Object.entries(h.annual).map(([year, amount]) => `${year}: ${amount.toFixed(3)}`).join(" · ") || "—"}</td><td>{pct(h.growth["3"])}</td><td>{pct(h.growth["5"])}</td><td>{pct(h.growth["10"])}</td><td>{h.history_status === "pending" ? "Pending history" : h.error ?? (h.fx == null ? "FX or dividend units unavailable" : `Complete years shown · ECB ${h.fx_date ?? "date unknown"}`)}</td></tr>)}</tbody></table></div>
+      <h2 className="text-lg font-semibold">Historical source reference</h2>
+      <p className="text-sm text-text-muted">Yahoo complete-calendar-year dividends and split-adjusted Close history are applied to today’s shares and one current cached ECB FX rate per security. Price growth excludes dividends and FX changes; it is not historical portfolio total return. Minor-unit dividend amounts remain excluded until verified. This does not reconstruct past holdings, deposits, or scrip cash.</p>
+      {!reference?.history_loaded && <p className="text-sm text-text-muted">Load a historical scenario below to fetch every symbol batch and calculate the selected 3-, 5-, or 10-year references.</p>}
+      {reference?.history_loaded && <><p className="text-sm">Fixed-holdings organic dividend CAGR: <strong>{pct(history?.cagr)}</strong> ({history?.start_year}–{history?.end_year}); covered {history?.covered_symbols}/{history?.total_symbols} securities and {history?.covered_shares.toFixed(2)}/{history?.total_shares.toFixed(2)} shares. End-year gross income {money(history?.covered_income_eur)}; partial coverage is not used to seed a full-portfolio value.</p>
+        <p className="text-sm">{reference.holdings.filter((h) => h.history_status === "pending").length} securities remain pending. A loaded scenario fetches all batches (up to 30 provider symbols per request).</p>
+        {scenarioSummary && <div className="space-y-1 text-sm">
+          <p>Options: {scenarioSummary.options.start_year}–{scenarioSummary.options.end_year} annual net mean {money(scenarioSummary.options.average_income_eur)}; observed active-ledger range {scenarioSummary.ledger.observed_start_year ?? "unknown"}–{scenarioSummary.ledger.observed_end_year ?? "unknown"}; unlinked/undated/invalid option movements {scenarioSummary.options.unlinked_movements}/{scenarioSummary.options.undated_movements}/{scenarioSummary.options.invalid_amount_movements}.</p>
+          <p>Cash-dividend deductions: {scenarioSummary.dividend_deductions.available ? `${pct(scenarioSummary.dividend_deductions.rate)} of gross` : "incomplete; manual assumption required when dividend income is positive"}; includes recorded withholding and fees.</p>
+          <p>Historical scenario seeded from {loadedLookback ?? "—"} completed calendar years. Options and dividend deductions use that full-year window; dividend/price CAGR uses endpoint years.</p>
+        </div>}
+        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Security / Yahoo</th><th>Provider quote currency</th><th>Complete-year DPS</th><th>Year-end Close</th><th>3y / 5y / 10y DPS growth</th><th>Coverage / FX date</th></tr></thead><tbody>{reference.holdings.map((h) => <tr key={h.security_id}><td>{h.ticker} / {h.provider_symbol ?? "—"}</td><td>{h.quote_currency ?? "Unknown"}</td><td>{Object.entries(h.annual).map(([year, amount]) => `${year}: ${amount.toFixed(3)}`).join(" · ") || "—"}</td><td>{Object.entries(h.annual_close).map(([year, price]) => `${year}: ${price.toFixed(2)}`).join(" · ") || "—"}</td><td>{pct(h.growth["3"])} / {pct(h.growth["5"])} / {pct(h.growth["10"])}</td><td>{h.history_status === "pending" ? "Pending history" : h.error ?? (h.fx == null ? "FX or currency unavailable" : `Complete years · ECB ${h.fx_date ?? "date unknown"}${h.dividend_eligible ? "" : " · dividends excluded: minor-unit quote"}`)}</td></tr>)}</tbody></table></div>
       </>}
     </section>
     <section className={cardClass}>
       <h2 className="text-lg font-semibold">Scenario assumptions</h2>
-      <p className="text-sm text-text-muted">Dividends start gross; tax drag converts them to net. Net options income grows at its own rate and is not taxed again. New purchases use the editable gross yield (default 0%); older saved scenarios retain their former initial-income / invested-value yield when valid. Cash earns no return. Unreinvested income is treated as withdrawn and excluded from portfolio value. Contributions and reinvestments occur at month-end; annual rates compound monthly. Neither sales nor scrip are external contributions or cash income.</p>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{fields.map(({ key, label, percent }) => <label key={key} className="space-y-1 text-sm"><span>{label}</span><input className={inputClass} type="text" inputMode="decimal" aria-invalid={drafts[key] != null && !validProjectionDraft(drafts[key]!)} value={drafts[key] ?? String(Number((scenario[key] * (percent ? 100 : 1)).toFixed(8)))} onChange={(e) => { const raw = e.target.value; setDrafts((d) => ({ ...d, [key]: raw })); if (validProjectionDraft(raw)) update(key, Number(raw) / (percent ? 100 : 1)); else { forecastId.current++; setRows([]); } }} onBlur={() => setDrafts((d) => { if (d[key] != null && !validProjectionDraft(d[key]!)) return d; const next = { ...d }; delete next[key]; return next; })} /></label>)}<label className="space-y-1 text-sm"><span>Projection horizon</span><select className={inputClass} value={scenario.years} onChange={(e) => update("years", Number(e.target.value))}>{[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>{n} years</option>)}</select></label></div>
+      <p className="text-sm text-text-muted">Load reseeds all assumptions from history; afterward every field remains editable. Dividends start gross and observed cash-dividend deductions (withholding plus fees as recorded) convert them to net. Options cash flows are already net. New-purchase yield is a labeled proxy from current holdings when full coverage exists. Unreinvested income is withdrawn; contributions and reinvestments occur at month-end. BUY−SELL is never treated as external deposits.</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="space-y-1 text-sm"><span>Historical scenario lookback</span><select className={inputClass} disabled={busy} value={horizon} onChange={(e) => setHorizon(e.target.value)}>{[3, 5, 10].map((n) => <option key={n} value={n}>{n} complete years</option>)}</select></label>
+        <button className={buttonClass} disabled={busy} onClick={() => void loadHistoricalScenario()}>Load historical scenario</button>
+      </div>
+      <p className="text-xs text-text-muted">Loads every current-holding Yahoo batch, current cached prices/FX, and account-scoped option/dividend ledger history. Historical price CAGR is split-adjusted and excludes dividends; it is not portfolio total return. The scenario lookback is separate from the projection horizon.</p>
+      {legacyNeedsConfirmation && <div className="rounded border border-border p-3 text-sm"><p>Saved values predate provenance tracking. Confirm them explicitly before calculating, or load a new historical scenario.</p><button className={buttonClass} onClick={() => { setProvenance(confirmSavedProvenance()); setLegacyNeedsConfirmation(false); }}>Confirm saved assumptions</button></div>}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{fields.map(({ key, label, percent }) => {
+        const fieldKey = key as ProjectionField;
+        const required = missingRequired.includes(fieldKey);
+        const invalid = drafts[key] != null && !validProjectionDraft(drafts[key]!);
+        const source = provenance[fieldKey];
+        return <label key={key} className="space-y-1 text-sm">
+          <span>{label}{required ? " · required" : ""}</span>
+          <input className={`${inputClass}${required || invalid ? " border-accent-red" : ""}`} type="text" inputMode="decimal" disabled={busy} aria-invalid={required || invalid} value={drafts[key] ?? String(Number((scenario[key] * (percent ? 100 : 1)).toFixed(8)))} onChange={(e) => { const raw = e.target.value; setDrafts((d) => ({ ...d, [key]: raw })); if (validProjectionDraft(raw)) update(key, Number(raw) / (percent ? 100 : 1)); else { forecastId.current++; setRows([]); } }} onBlur={() => setDrafts((d) => { if (d[key] != null && !validProjectionDraft(d[key]!)) return d; const next = { ...d }; delete next[key]; return next; })} />
+          <small className={required ? "text-accent-red" : "text-text-muted"}>{source.status}: {source.detail}</small>
+        </label>;
+      })}<label className="space-y-1 text-sm"><span>Projection horizon</span><select className={inputClass} disabled={busy} value={scenario.years} onChange={(e) => update("years", Number(e.target.value))}>{[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>{n} years</option>)}</select></label></div>
       {invalidDrafts && <p role="alert" className="text-accent-red">Enter a valid number in each field before calculating.</p>}
-      <div className="flex flex-wrap gap-3"><button className={buttonClass} disabled={invalidDrafts} onClick={() => void calculate()}>Calculate projection</button><button className={buttonClass} onClick={() => { forecastId.current++; setDrafts({}); setScenario(defaults); setRows([]); }}>Reset scenario</button></div>
-      <p className="text-xs text-text-muted">Scenario settings are stored only in this browser. Changes require Calculate; loading historical data never changes your scenario automatically.</p>
+      {missingRequired.length > 0 && <p role="alert" className="text-accent-red">Resolve required assumptions or enter 0 when appropriate: {missingRequired.map((key) => fields.find((item) => item.key === key)?.label ?? key).join(", ")}.</p>}
+      <div className="flex flex-wrap gap-3"><button className={buttonClass} disabled={invalidDrafts || missingRequired.length > 0 || busy} onClick={() => void calculate()}>Calculate projection</button><button className={buttonClass} disabled={busy} onClick={() => { forecastId.current++; setDrafts({}); setScenario(defaults); setProvenance(initialProjectionProvenance()); setScenarioSummary(null); setLoadedLookback(null); setLegacyNeedsConfirmation(false); setRows([]); }}>Reset scenario</button></div>
+      <p className="text-xs text-text-muted">Scenario and field provenance are stored only in this browser and scoped to the selected accounts. Optional unavailable inputs default to editable 0 assumptions. Explicitly enter 0 for required fields when that is your assumption.</p>
       {forecastError && <p role="alert" className="text-accent-red">{forecastError}</p>}
     </section>
     {terminal && <section className={cardClass}>

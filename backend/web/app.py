@@ -33,7 +33,7 @@ from src.dividends_economics import (
     build_dividends_economics_report,
 )
 from src.economics_projection import ProjectionScenario, forecast as forecast_projection
-from src.projection_history import HistorySummaryRequest
+from src.projection_history import HistorySummaryRequest, ScenarioHistoryRequest
 from src.portfolio.option_linkage_service import (
     OPTION_ASSIGNMENT_STOCK_MISSING,
     OPTION_MANUAL_CLOSE_BUY_MISSING,
@@ -1359,6 +1359,20 @@ async def api_projection_history_summary(data: HistorySummaryRequest):
     return {"history": summarize([row.model_dump() for row in data.holdings], data.year)}
 
 
+@app.post("/api/economics/projection/scenario-summary")
+async def api_projection_scenario_summary(request: Request, data: ScenarioHistoryRequest):
+    current_year = datetime.now(timezone.utc).year
+    if data.year != current_year:
+        return JSONResponse({"error": "Historical reference year changed; reload history."}, status_code=409)
+    try:
+        return await asyncio.to_thread(_projection_scenario_summary, request, data)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    except Exception:
+        logger.exception("Projection scenario history unavailable")
+        return JSONResponse({"error": "Projection scenario history unavailable"}, status_code=500)
+
+
 @app.get("/api/economics/projection/reference")
 async def api_projection_reference(
     request: Request,
@@ -1381,6 +1395,7 @@ def _projection_reference(request: Request, account_id: str | None, history: boo
     from src.portfolio.holdings_service import HoldingsService
     from src.portfolio.provider_symbols import resolve_yfinance_symbol
     from src.projection_history import cagr, fetch_history_batch, summarize
+    from src.symbol_pricing import normalize_quote_price
 
     cosmos = _get_cosmos(request)
     container = getattr(cosmos, "portfolio_container", None)
@@ -1425,8 +1440,15 @@ def _projection_reference(request: Request, account_id: str | None, history: boo
         value = _portfolio_valuation_fields({"total_shares": row["quantity"]}, pricing)["current_value_eur"]
         currency = security.get("listing_currency")
         fx = _decimal_or_none(pricing.get("fx_rate"))
-        if (pricing.get("price_currency") != currency or pricing.get("quote_currency") != currency
-                or pricing.get("quote_unit") == "minor"
+        quote_currency = pricing.get("quote_currency")
+        try:
+            normalized_price = normalize_quote_price(1, quote_currency)
+            normalized_quote_currency = normalized_price[1]
+            quote_unit = normalized_price[2]
+        except (TypeError, ValueError):
+            normalized_quote_currency = None
+            quote_unit = None
+        if (pricing.get("price_currency") != currency or normalized_quote_currency != currency
                 or fx is None or not fx.is_finite() or fx <= 0):
             fx = None
         provider = resolve_yfinance_symbol(symbol, security.get("exchange_mic"), security)
@@ -1435,9 +1457,12 @@ def _projection_reference(request: Request, account_id: str | None, history: boo
             "cost_eur": row["cost"] if row["cost_basis_status"] == "COMPLETE" else None,
             "value_eur": float(value) if value is not None else None,
             "price_date": pricing.get("fetched_at"), "price_status": pricing.get("status"),
-            "currency": currency, "quote_currency": pricing.get("quote_currency"),
+            "currency": currency, "quote_currency": quote_currency,
+            "quote_unit": quote_unit,
             "fx_date": pricing.get("fx_rate_date"), "fx": float(fx) if fx else None,
-            "provider_symbol": provider, "annual": {}, "growth": {}, "error": None, "history_status": "pending",
+            "provider_symbol": provider, "annual": {}, "annual_close": {},
+            "dividend_eligible": quote_unit != "minor",
+            "growth": {}, "error": None, "history_status": "pending",
         })
     next_offset = None
     if history:
@@ -1450,9 +1475,12 @@ def _projection_reference(request: Request, account_id: str | None, history: boo
             provider = row["provider_symbol"]
             if provider and provider not in fetched_by_symbol:
                 continue
-            fetched = fetched_by_symbol.get(provider, {"annual": {}, "error": "Yahoo symbol mapping unavailable"})
+            fetched = fetched_by_symbol.get(provider, {
+                "annual": {}, "annual_close": {}, "error": "Yahoo symbol mapping unavailable",
+            })
             annual = fetched["annual"]
             row["annual"] = annual
+            row["annual_close"] = fetched.get("annual_close", {})
             row["error"] = fetched["error"]
             row["history_status"] = "error" if fetched["error"] else "loaded"
             for horizon in (3, 5, 10):
@@ -1463,6 +1491,136 @@ def _projection_reference(request: Request, account_id: str | None, history: boo
         "as_of": datetime.now(timezone.utc).isoformat(), "holdings": rows,
         "history_loaded": history, "history": summarize(rows, current_year) if history else {},
         "history_next_offset": next_offset, "history_year": current_year,
+    }
+
+
+def _projection_scenario_summary(request: Request, data: ScenarioHistoryRequest) -> dict:
+    from src.portfolio.cosmos_portfolio import CosmosPortfolioService
+    from src.portfolio.cosmos_securities import CosmosSecuritiesService
+    from src.portfolio.models import OPTION_TXN_TYPES
+    from src.projection_history import (
+        summarize,
+        summarize_dividend_deductions,
+        summarize_options_income,
+        summarize_prices,
+    )
+
+    cosmos = _get_cosmos(request)
+    container = getattr(cosmos, "portfolio_container", None)
+    if container is None:
+        raise RuntimeError("Portfolio storage unavailable")
+    portfolio = CosmosPortfolioService(container, None)
+    securities = CosmosSecuritiesService(cosmos.container)
+    movements = portfolio.get_all_movements_for_holdings()
+    accounts = list(dict.fromkeys(value.strip() for value in data.account_ids if value.strip()))
+    scoped = [
+        movement for movement in movements
+        if not accounts or str(movement.get("account_id") or "_unassigned") in accounts
+    ]
+    dated_years = [
+        parsed.year
+        for movement in scoped
+        if (parsed := _parse_date_value(movement.get("trade_date"))
+            or _parse_datetime_value(movement.get("trade_date"))) is not None
+    ]
+    observed_start = min(dated_years) if dated_years else None
+    observed_end = max(dated_years) if dated_years else None
+
+    symbols = cosmos.get_all_symbols() if callable(getattr(cosmos, "get_all_symbols", None)) else cosmos.list_symbols()
+    security_rows = securities.list_securities()
+    options_report = _build_economics_report(
+        symbols,
+        account_filter=accounts or None,
+        movements=scoped,
+        securities=security_rows,
+    )
+    annual_options: dict[int, float] = defaultdict(float)
+    for row in options_report.get("monthly", []):
+        annual_options[int(row["year"])] += float(row.get("net_income_eur") or 0)
+
+    option_movements = [
+        movement for movement in scoped
+        if movement.get("txn_type") in OPTION_TXN_TYPES
+    ]
+    window_start_year = data.year - data.lookback
+    window_end_year = data.year - 1
+    window_option_movements = []
+    undated_option_count = 0
+    for movement in option_movements:
+        movement_date = (
+            _parse_date_value(movement.get("trade_date"))
+            or _parse_datetime_value(movement.get("trade_date"))
+        )
+        if movement_date is None:
+            undated_option_count += 1
+        elif window_start_year <= movement_date.year <= window_end_year:
+            window_option_movements.append(movement)
+    invalid_option_count = sum(
+        1 for movement in window_option_movements
+        if _parse_numeric(
+            (movement.get("net") if isinstance(movement.get("net"), dict) else {}).get("eur_amount")
+        ) is None
+    )
+    unlinked_option_count = 0
+    if window_option_movements:
+        linkage = build_option_position_linkage(
+            symbols,
+            account_filter=accounts or None,
+            movements=scoped,
+            securities=security_rows,
+        )
+        linked_ids = {
+            str(movement.get("id"))
+            for position_moves in linkage.get("scoped_option_moves_by_position_id", {}).values()
+            for movement in position_moves
+            if movement.get("id") is not None
+        }
+        unlinked_option_count = sum(
+            1 for movement in window_option_movements
+            if movement.get("id") is None or str(movement.get("id")) not in linked_ids
+        )
+
+    option_history = summarize_options_income(
+        dict(annual_options),
+        current_year=data.year,
+        lookback=data.lookback,
+        observed_start_year=observed_start,
+        observed_end_year=observed_end,
+        has_option_flows=bool(option_movements),
+    )
+    if unlinked_option_count or undated_option_count or invalid_option_count:
+        option_history["covered"] = False
+        option_history["average_income_eur"] = None
+        option_history["growth"] = None
+        option_history["unlinked_movements"] = unlinked_option_count
+        option_history["undated_movements"] = undated_option_count
+        option_history["invalid_amount_movements"] = invalid_option_count
+    else:
+        option_history["unlinked_movements"] = 0
+        option_history["undated_movements"] = 0
+        option_history["invalid_amount_movements"] = 0
+
+    dividend_deductions = summarize_dividend_deductions(
+        scoped,
+        current_year=data.year,
+        lookback=data.lookback,
+        account_ids=accounts,
+        observed_start_year=observed_start,
+        observed_end_year=observed_end,
+    )
+    history_rows = [row.model_dump() for row in data.holdings]
+    return {
+        "history": summarize(history_rows, data.year),
+        "price_history": summarize_prices(history_rows, data.year),
+        "options": option_history,
+        "dividend_deductions": dividend_deductions,
+        "ledger": {
+            "observed_start_year": observed_start,
+            "observed_end_year": observed_end,
+            "movement_count": len(scoped),
+            "undated_movement_count": len(scoped) - len(dated_years),
+            "account_ids": accounts,
+        },
     }
 
 
