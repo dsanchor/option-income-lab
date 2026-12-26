@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "@/lib/query-client";
-import { TopNav } from "@/components/TopNav";
+import { SideNav } from "@/components/SideNav";
 import { Toaster } from "sonner";
 
 const inter = localFont({
@@ -27,8 +27,10 @@ export default function RootLayout({
     <html lang="en" className={`${inter.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-bg text-text">
         <Providers>
-          <TopNav />
-          <main className="mx-auto w-full max-w-[1200px] px-6 py-6">{children}</main>
+          <div className="flex min-h-screen min-w-0 flex-col md:flex-row">
+            <SideNav />
+            <main className="min-w-0 flex-1 px-6 py-6">{children}</main>
+          </div>
           <Toaster
             theme="dark"
             position="top-right"

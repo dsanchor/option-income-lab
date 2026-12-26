@@ -10,7 +10,7 @@ const source = (path) => readFileSync(join(root, path), "utf8");
 const exportView = source("src/components/BackupExportView.tsx");
 const dependencySummary = source("src/components/BackupDependencySummary.tsx");
 const proxy = source("src/lib/backupProxy.ts");
-const nav = source("src/components/TopNav.tsx");
+const nav = source("src/components/SideNav.tsx");
 const exportPage = source("src/app/settings/export/page.tsx");
 const backupTypes = source("src/types/backup.ts");
 

@@ -12,9 +12,9 @@
  *   SC-5  ToggleRow has role="switch" and aria-checked attributes.
  *   SC-6  ToggleRow supports disabled + disabledReason (rendered conditionally).
  *   SC-7  Section wrapper has aria-label="Symbol Configuration".
- *   SC-8  TopNav DROPDOWNS.Investments contains all required children (Symbols, Movements,
+ *   SC-8  SideNav Investments contains all required children (Symbols, Movements,
  *         Accounts, Calendar, Action Plans).
- *   SC-9  "Investments" nav item is a Dropdown (not a bare Link) — Symbols is a child, not
+ *   SC-9  "Investments" nav item is an expandable section — Symbols is a child, not
  *         a standalone top-level nav link labelled "Symbols".
  *   SC-10 No standalone top-level <Link ...>Symbols</Link> in the desktop nav.
  *
@@ -38,8 +38,8 @@ const cardSrc = readFileSync(
   join(root, "src/components/SymbolConfigurationCard.tsx"),
   "utf8",
 );
-const topNavSrc = readFileSync(
-  join(root, "src/components/TopNav.tsx"),
+const sideNavSrc = readFileSync(
+  join(root, "src/components/SideNav.tsx"),
   "utf8",
 );
 
@@ -249,61 +249,37 @@ describe('SC-7: section wrapper has aria-label="Symbol Configuration"', () => {
 });
 
 // ---------------------------------------------------------------------------
-// SC-8: TopNav DROPDOWNS.Investments children
+// SC-8: Investments section children
 // ---------------------------------------------------------------------------
 
-describe("SC-8: TopNav DROPDOWNS.Investments contains all required children", () => {
+describe("SC-8: Investments contains all required children", () => {
   const requiredLabels = ["Symbols", "Movements", "Accounts", "Calendar", "Action Plans"];
 
   for (const label of requiredLabels) {
-    it(`DROPDOWNS.Investments includes child label="${label}"`, () => {
-      // Find the DROPDOWNS definition block
-      const dropdownsStart = topNavSrc.indexOf("const DROPDOWNS");
-      assert.ok(dropdownsStart !== -1, "DROPDOWNS not found in TopNav.tsx");
-      // Find the Investments array
-      const investmentsStart = topNavSrc.indexOf("Investments:", dropdownsStart);
-      assert.ok(investmentsStart !== -1, "Investments key not found in DROPDOWNS");
-      // Capture the Investments array value (until the next top-level key or closing brace)
-      const nextKeyMatch = topNavSrc.slice(investmentsStart + 12).search(/^\s{2}[A-Z]/m);
-      const investmentsSlice = nextKeyMatch === -1
-        ? topNavSrc.slice(investmentsStart)
-        : topNavSrc.slice(investmentsStart, investmentsStart + 12 + nextKeyMatch);
+    it(`Investments includes child label="${label}"`, () => {
+      const investmentsStart = sideNavSrc.indexOf('label: "Investments"');
+      const investmentsEnd = sideNavSrc.indexOf('label: "Screener"', investmentsStart);
+      assert.ok(investmentsStart !== -1 && investmentsEnd !== -1);
+      const investmentsSlice = sideNavSrc.slice(investmentsStart, investmentsEnd);
       assert.ok(
         investmentsSlice.includes(`"${label}"`),
-        `SC-8 FAIL: DROPDOWNS.Investments must include a child with label="${label}"`,
+        `SC-8 FAIL: Investments must include a child with label="${label}"`,
       );
     });
   }
 });
 
 // ---------------------------------------------------------------------------
-// SC-9/SC-10: Investments is a Dropdown, not a standalone top-level Link
+// SC-9/SC-10: Investments is expandable, not a standalone top-level Link
 // ---------------------------------------------------------------------------
 
-describe("SC-9/SC-10: Investments is a Dropdown; no bare top-level 'Symbols' Link", () => {
-  it("SC-9: Investments is rendered as a <Dropdown> component in desktop nav", () => {
-    assert.ok(
-      topNavSrc.includes('label="Investments"') && topNavSrc.includes("DROPDOWNS.Investments"),
-      'SC-9 FAIL: "Investments" must be rendered as a <Dropdown> with items=DROPDOWNS.Investments',
-    );
+describe("SC-9/SC-10: Investments is expandable; Symbols is not a top-level link", () => {
+  it("SC-9: Investments is rendered as an expandable section", () => {
+    assert.match(sideNavSrc, /section\(SECTIONS\[0\]\)/);
+    assert.match(sideNavSrc, /aria-expanded=\{!collapsed && open\}/);
   });
 
-  it("SC-10: no standalone top-level <Link> with text 'Symbols' in the desktop nav", () => {
-    // Find the desktop nav block — between hidden and md:flex div
-    const desktopNavStart = topNavSrc.indexOf('hidden flex-wrap');
-    assert.ok(desktopNavStart !== -1, "Desktop nav block not found");
-    // A bare `<Link href="/symbols"...>Symbols</Link>` (not inside a Dropdown) would
-    // indicate Symbols was promoted to a top-level nav item instead of staying as a child.
-    // The Dropdown component renders its own internal links — any /symbols link in the
-    // desktop nav should only appear inside DROPDOWNS.Investments, not as a direct <Link>.
-    const desktopBlock = topNavSrc.slice(desktopNavStart, desktopNavStart + 1000);
-    // A direct <Link href="/symbols"> followed shortly by Symbols text in the nav block
-    // is the anti-pattern — Dropdown label "Investments" should be there instead.
-    const hasDirectSymbolsLink = /<Link[^>]*href=["']\/symbols["'][^>]*>[\s\S]{0,20}Symbols/.test(desktopBlock);
-    assert.ok(
-      !hasDirectSymbolsLink,
-      'SC-10 FAIL: A standalone top-level <Link href="/symbols">Symbols</Link> was found in ' +
-        'the desktop nav — "Symbols" must be a child of the Investments Dropdown, not a direct link.',
-    );
+  it("SC-10: Symbols is not rendered as a top-level navigation link", () => {
+    assert.doesNotMatch(sideNavSrc, /link\("\/symbols",\s*"Symbols"/);
   });
 });
