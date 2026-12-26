@@ -9367,14 +9367,14 @@ def _build_ai_providers_context(
     cosmos,
     persisted_settings: Optional[dict] = None,
 ) -> dict:
-    from src.ai_functions import AI_FUNCTIONS, SUPPORTED_AI_PROVIDERS
+    from src.ai_functions import CONFIGURABLE_AI_FUNCTIONS, SUPPORTED_AI_PROVIDERS
     from src.config import Config
 
     config_obj = _config_with_persisted_ai_overrides(
         cosmos, persisted_settings
     )
     functions = []
-    for function_id, metadata in AI_FUNCTIONS.items():
+    for function_id, metadata in CONFIGURABLE_AI_FUNCTIONS.items():
         override = dict(
             config_obj.config.get("ai_function_overrides", {}).get(function_id)
             or {}
@@ -9450,9 +9450,9 @@ def _save_ai_provider_overrides(
     cosmos,
     submitted: dict,
 ) -> tuple[dict, str]:
-    from src.ai_functions import AI_FUNCTIONS, SUPPORTED_AI_PROVIDERS
+    from src.ai_functions import CONFIGURABLE_AI_FUNCTIONS, SUPPORTED_AI_PROVIDERS
 
-    unknown = sorted(set(submitted) - set(AI_FUNCTIONS))
+    unknown = sorted(set(submitted) - set(CONFIGURABLE_AI_FUNCTIONS))
     if unknown:
         raise ValueError(f"Unknown AI function: {', '.join(unknown)}")
 
@@ -9519,7 +9519,7 @@ def _save_ai_provider_overrides(
                 overrides.pop(function_id, None)
 
         roles_by_task = defaultdict(set)
-        for function_id, metadata in AI_FUNCTIONS.items():
+        for function_id, metadata in CONFIGURABLE_AI_FUNCTIONS.items():
             if metadata.get("legacy_task"):
                 roles_by_task[metadata["legacy_task"]].add(function_id)
         submitted_ids = set(normalized)

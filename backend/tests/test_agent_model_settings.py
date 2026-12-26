@@ -10,7 +10,7 @@ from azure.cosmos.exceptions import CosmosHttpResponseError
 from starlette.testclient import TestClient
 
 from src.agent_runner import AgentRunner
-from src.ai_functions import AI_FUNCTIONS
+from src.ai_functions import AI_FUNCTIONS, CONFIGURABLE_AI_FUNCTIONS
 from src.config import Config
 from src.cosmos_db import CosmosDBService
 from src.llm import LlmConfig
@@ -21,6 +21,7 @@ EXPECTED_FUNCTIONS = {
     "technical_analysis", "plan_monitor", "activity_chat", "dps_insights",
     "forecast_report_chat", "option_timing_explain", "api_chat",
 }
+EXPECTED_CONFIGURABLE_FUNCTIONS = EXPECTED_FUNCTIONS - {"chat", "symbol_chat"}
 
 
 def make_config(overrides=None):
@@ -504,7 +505,7 @@ def test_ai_providers_api_round_trip_migrates_legacy_and_resets(monkeypatch):
     client = TestClient(web_app.app)
 
     initial = client.get("/api/settings/ai-providers").json()
-    assert len(initial["functions"]) == len(EXPECTED_FUNCTIONS)
+    assert {item["id"] for item in initial["functions"]} == EXPECTED_CONFIGURABLE_FUNCTIONS
     analysis = next(item for item in initial["functions"] if item["id"] == "analysis")
     assert analysis["provider_source"] == "legacy"
     assert analysis["model_source"] == "legacy"
@@ -541,6 +542,50 @@ def test_ai_providers_api_round_trip_migrates_legacy_and_resets(monkeypatch):
     assert summary["provider_source"] == "inherited"
     assert summary["model_source"] == "inherited"
     assert cosmos.document.get("ai_function_overrides", {}).get("summary") is None
+
+
+@pytest.mark.parametrize("persistence", ["cosmos", "local"])
+def test_ai_providers_excludes_legacy_chats_and_preserves_their_runtime_settings(
+    monkeypatch, persistence,
+):
+    store = base_config_store()
+    if persistence == "local":
+        store.pop("cosmosdb")
+    legacy_overrides = {
+        "chat": {"provider": "gemini", "model": "legacy-portfolio"},
+        "symbol_chat": {"provider": "azure", "model": "legacy-symbol"},
+    }
+    store["ai_function_overrides"] = copy.deepcopy(legacy_overrides)
+    cosmos = FakeCosmos(store) if persistence == "cosmos" else None
+    web_app = install_fake_config(monkeypatch, store)
+    web_app.app.state.cosmos = cosmos
+    web_app.app.state.scheduler = None
+    client = TestClient(web_app.app)
+
+    response = client.get("/api/settings/ai-providers")
+    assert response.status_code == 200
+    functions = response.json()["functions"]
+    assert {item["id"] for item in functions} == EXPECTED_CONFIGURABLE_FUNCTIONS
+    assert "api_chat" in CONFIGURABLE_AI_FUNCTIONS
+    payload = {
+        item["id"]: {"provider": item["provider"], "model": item["model"]}
+        for item in functions
+    }
+    payload["api_chat"] = {"provider": "gemini", "model": "current-chat"}
+    response = client.post("/api/settings/ai-providers", json={"functions": payload})
+
+    assert response.status_code == 200
+    assert response.json()["persistence"] == persistence
+    assert {item["id"] for item in response.json()["functions"]} == EXPECTED_CONFIGURABLE_FUNCTIONS
+    for function_id, settings in legacy_overrides.items():
+        if cosmos is not None:
+            assert cosmos.document["ai_function_overrides"][function_id] == settings
+        assert store["ai_function_overrides"][function_id] == settings
+    config = make_config({"ai_function_overrides": store["ai_function_overrides"]})
+    assert config.model_for("api_chat") == "current-chat"
+    assert config.provider_for("api_chat") == "gemini"
+    assert config.model_for("chat") == "legacy-portfolio"
+    assert config.model_for("symbol_chat") == "legacy-symbol"
 
 
 def test_ai_providers_get_reads_app_config_not_local_yaml(monkeypatch):
@@ -667,6 +712,8 @@ def test_partial_reset_preserves_shared_legacy_values_for_sibling_functions(
     {"summary": {"provider": "unsupported", "model": ""}},
     {"summary": {"provider": "", "model": "bad model!"}},
     {"not_real": {"provider": "azure", "model": "model"}},
+    {"chat": {"provider": "azure", "model": "model"}},
+    {"symbol_chat": {"provider": "azure", "model": "model"}},
 ])
 def test_ai_providers_api_rejects_invalid_values(monkeypatch, functions):
     store = base_config_store()
@@ -784,6 +831,6 @@ def test_cron_settings_ui_has_no_ai_provider_controls():
     assert "AgentAiFields" not in text
     assert "monitoring_provider" not in text
     assert "AI runtime" not in text
-    nav = (root / "frontend/src/components/TopNav.tsx").read_text(encoding="utf-8")
+    nav = (root / "frontend/src/components/SideNav.tsx").read_text(encoding="utf-8")
     assert 'href: "/settings/ai-providers"' in nav
     assert 'label: "AI Providers"' in nav

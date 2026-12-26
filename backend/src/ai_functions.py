@@ -1,4 +1,4 @@
-"""Canonical catalog of independently configurable AI functions."""
+"""AI runtime catalog and the functions exposed in AI Providers settings."""
 
 AI_FUNCTIONS = {
     "monitor_assessment": {
@@ -83,11 +83,13 @@ AI_FUNCTIONS = {
         "label": "Portfolio Chat",
         "group": "Chat",
         "description": "Global portfolio chat responses.",
+        "legacy_only": True,
     },
     "symbol_chat": {
         "label": "Symbol Chat",
         "group": "Chat",
         "description": "Symbol-specific chat responses.",
+        "legacy_only": True,
     },
     "activity_chat": {
         "label": "Activity Chat",
@@ -113,6 +115,12 @@ AI_FUNCTIONS = {
         ),
         "default_model": "gpt-5.6-luna",
     },
+}
+
+CONFIGURABLE_AI_FUNCTIONS = {
+    function_id: metadata
+    for function_id, metadata in AI_FUNCTIONS.items()
+    if not metadata.get("legacy_only")
 }
 
 SUPPORTED_AI_PROVIDERS = ("azure", "gemini")
