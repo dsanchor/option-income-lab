@@ -133,12 +133,6 @@ Supervisor audits every SELL/ROLL decision for data errors and blind spots (9 pl
 
 ### 📊 Economics Dashboard
 Track P&L across all positions with summary cards (total premium, buyback costs, net income, weighted RoC%, win rate). Filter by year/month/symbol/type/status. Monthly breakdown table, by-symbol analysis, charts (net income, calls vs puts donut), and positions detail table.
-
-In the **Projection** tab, choose a 3-, 5-, or 10-year lookback and select **Load historical scenario** to precalculate editable assumptions. The loader fetches all current-holding Yahoo batches and account-scoped ledger history, then fills current market value, fixed-holdings dividend and price growth, a new-purchase yield proxy, and historical net options income and dividend deductions when coverage permits. Complete calendar years and constant cached FX distinguish organic dividend growth from changes in holdings; price growth excludes dividends.
-
-Every input identifies its source: current data, history, manual entry, an assumption, or missing evidence. Only unresolved essential inputs require manual entry and appear in red; enter `0` explicitly when appropriate. External contributions require manual confirmation because stock purchases minus sales do not reveal cash deposits. Optional unavailable inputs, such as cash, reinvestment and inflation, default to editable zero assumptions.
-
-Monthly compounding invests contributions and reinvested income at month-end; annual results separate available income, original income and organic growth, contributions, reinvestment, and capital appreciation. Unreinvested income is treated as withdrawn, not added to portfolio value. Monthly income cards show annual flows divided by 12, not year-end run-rates. Scenario settings and input provenance stay in browser storage. This is a what-if model, not historical attribution or a prediction.
 → [Web Dashboard](docs/web-dashboard.md)
 
 ### 🔮 Price Forecast (Volatility Cone)
