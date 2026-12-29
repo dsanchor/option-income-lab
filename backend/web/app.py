@@ -5481,10 +5481,6 @@ def _build_dashboard_tables(
                         row["underlying_price"] = up
                         row["strike_pct"] = (up - strike) / strike * 100
                         row["moneyness"] = current_moneyness(up, strike, row["option_type"])
-                    if "delta" in components:
-                        row["delta"] = components["delta"]["now"]
-                    if "pnl_pct" in components:
-                        row["pnl_pct"] = components["pnl_pct"]["now"]
             else:
                 dec = latest_by_key.get(key, {})
                 if agent_key == "buy_tracker":

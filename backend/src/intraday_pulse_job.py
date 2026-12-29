@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import threading
 import time
@@ -12,7 +11,6 @@ from datetime import datetime, timezone
 
 from src.config import is_monitor_agent_enabled
 from src.intraday_pulse import _number, _time
-from src.options_chain_view import usable_greek, usable_quote
 from src.portfolio.provider_symbols import resolve_yfinance_symbol
 from src.symbol_pricing import _fetch_yf_info
 
@@ -138,9 +136,6 @@ def _baseline(cosmos, identity, position):
         "activity_id": activity["id"],
         "timestamp": activity["timestamp"],
         "underlying_price": underlying_price,
-        "delta": _number(activity.get("delta")),
-        "pnl_pct": _number(snapshot.get("pnl_pct")),
-        "premium_received": _number(snapshot.get("premium_received")),
     }
 
 
@@ -160,51 +155,7 @@ def _price(info, fetched_at):
     return {"value": price, "as_of": observed_at.isoformat()}
 
 
-def _option_evidence(chain, identity, baseline, now):
-    """Consume only individually provider-timestamped fields, never cache time."""
-    if not isinstance(chain, dict):
-        return {}
-    side = "calls" if identity["option_type"] == "call" else "puts"
-    sides = chain.get(side)
-    if not isinstance(sides, dict):
-        return {}
-    bucket = sides.get(identity["expiration"].replace("-", ""), {})
-    if not isinstance(bucket, dict):
-        return {}
-    contract = next((v for k, v in bucket.items() if _number(k) == identity["strike"]), None)
-    if not isinstance(contract, dict):
-        return {}
-    meta = contract.get("_meta")
-    if not isinstance(meta, dict):
-        return {}
-    timestamps = meta.get("field_asof")
-    if not isinstance(timestamps, dict) or meta.get("carried"):
-        return {}
-    result = {}
-    # Delta is usable only if the provider explicitly timestamps it; a
-    # recomputation timestamp does not establish freshness of its inputs.
-    delta = usable_greek(contract, "delta")
-    if (meta.get("delta_source") == "provider" and meta.get("greeks_valid") is not False and delta is not None
-            and _time(timestamps.get("delta"))):
-        result["delta"] = {"value": delta, "as_of": timestamps["delta"]}
-    bid, ask = usable_quote(contract, "bid"), usable_quote(contract, "ask")
-    bid_time, ask_time = _time(timestamps.get("bid")), _time(timestamps.get("ask"))
-    premium = _number(baseline.get("premium_received"))
-    if (bid and ask and bid > 0 and ask > 0 and bid <= ask
-            and bid_time and ask_time and bid_time <= now and ask_time <= now
-            and premium and premium > 0):
-        from src.options_math import robust_mid_optional
-
-        mark = robust_mid_optional(bid, ask)
-        result["pnl_pct"] = {
-            "value": (premium - mark) / premium * 100,
-            "as_of": min(bid_time, ask_time).isoformat(),
-            "mark": mark, "ask": ask,
-        }
-    return result
-
-
-async def run_intraday_pulse(cosmos, cache, *, now=None, config=None):
+async def run_intraday_pulse(cosmos, *, now=None, config=None):
     if cosmos is None:
         raise RuntimeError("Pulse requires Cosmos")
     test_now = now
@@ -273,22 +224,14 @@ async def run_intraday_pulse(cosmos, cache, *, now=None, config=None):
             price = _price(info, fetched_at)
             if price is None:
                 raise RuntimeError("Yahoo price or provider timestamp is unavailable or invalid")
-            raw = cache.get(symbol)
-            try:
-                chain = json.loads(raw) if raw else {}
-            except (TypeError, ValueError):
-                chain = {}
             for identity, position in positions:
                 try:
                     baseline = _baseline(cosmos, identity, position)
                     if not baseline:
                         records.pop(identity["position_id"], None)
                         continue
-                    evidence = _option_evidence(chain, identity, baseline, fetched_at)
-                    if price:
-                        evidence["price"] = price
                     records[identity["position_id"]] = {
-                        "identity": identity, "baseline": baseline, "evidence": evidence,
+                        "identity": identity, "baseline": baseline, "evidence": {"price": price},
                     }
                     processed += 1
                 except Exception:

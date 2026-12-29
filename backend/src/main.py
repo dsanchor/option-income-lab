@@ -490,11 +490,7 @@ class OptionsAgentScheduler:
 
     def run_intraday_pulse_job(self):
         from .intraday_pulse_job import run_intraday_pulse
-        from .options_chain_cache import get_options_chain_cache
-
-        _run_async(run_intraday_pulse(
-            self.cosmos, get_options_chain_cache(), config=self.config,
-        ))
+        _run_async(run_intraday_pulse(self.cosmos, config=self.config))
 
     async def _run_option_timing_async(self):
         if not self.config.config.get("option_timing", {}).get("enabled", True):

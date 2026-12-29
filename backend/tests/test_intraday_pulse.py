@@ -55,12 +55,15 @@ def test_current_moneyness_follows_one_percent_monitor_rule(side, price, expecte
     assert current_moneyness(price, 100, side) == expected
 
 
-def test_conflicting_components_are_mixed():
+def test_only_price_is_compared():
     result = compare_pulse(
         identity=IDENTITY, baseline=BASELINE,
-        evidence={"price": observation(101), "pnl_pct": observation(25)}, now=NOW,
+        evidence={"price": observation(101), "pnl_pct": observation(25),
+                  "delta": observation(0.1)},
+        now=NOW,
     )
-    assert result["state"] == "mixed"
+    assert result["state"] == "deteriorating"
+    assert set(result["components"]) == {"price"}
 
 
 @pytest.mark.parametrize(
@@ -135,79 +138,17 @@ def test_job_overwrites_bounded_documents_and_fetches_once_per_symbol(monkeypatc
         },
     )
     cosmos = Cosmos()
-    cache = type("Cache", (), {"get": lambda self, symbol: None})()
-    asyncio.run(run_intraday_pulse(cosmos, cache, now=NOW))
+    asyncio.run(run_intraday_pulse(cosmos, now=NOW))
     assert calls == ["MSFT"]
     assert set(cosmos.docs) == {"MSFT"}
     assert set(cosmos.docs["MSFT"]["records"]) == {"p1", "p2"}
-    asyncio.run(run_intraday_pulse(cosmos, cache, now=NOW))
+    asyncio.run(run_intraday_pulse(cosmos, now=NOW))
     assert len(cosmos.writes) == 1
     cosmos.activity_id = "new"
     cosmos.positions.pop()
-    asyncio.run(run_intraday_pulse(cosmos, cache, now=NOW))
+    asyncio.run(run_intraday_pulse(cosmos, now=NOW))
     assert set(cosmos.docs["MSFT"]["records"]) == {"p1"}
     assert cosmos.docs["MSFT"]["records"]["p1"]["baseline"]["activity_id"] == "new"
-
-
-def test_option_fetch_timestamps_do_not_prove_field_freshness():
-    from src.intraday_pulse_job import _option_evidence
-
-    chain = {"calls": {"20261218": {"100.0": {
-        "bid": 1, "ask": 2, "delta": 0.3,
-        "_meta": {"quote_asof": NOW.isoformat(), "greeks_asof": NOW.isoformat()},
-    }}}}
-    assert _option_evidence(chain, IDENTITY, {"premium_received": 2}, NOW) == {}
-
-
-def test_independent_timestamped_option_evidence_uses_mark_not_ask_for_pnl():
-    from src.intraday_pulse_job import _option_evidence
-
-    timestamp = "2026-12-01T15:55:00Z"
-    chain = {"calls": {"20261218": {"100.0": {
-        "bid": 1.0, "ask": 1.5, "delta": 0.4,
-        "_meta": {"delta_source": "provider",
-                  "field_asof": {"bid": timestamp, "ask": timestamp, "delta": timestamp}},
-    }}}}
-    evidence = _option_evidence(chain, IDENTITY, {"premium_received": 2}, NOW)
-    assert evidence["pnl_pct"]["value"] == pytest.approx(37.5)
-    assert evidence["pnl_pct"]["ask"] == 1.5
-    result = compare_pulse(identity=IDENTITY, baseline=BASELINE, evidence=evidence, now=NOW)
-    assert result["state"] == "mixed"
-
-
-def test_stale_component_does_not_invalidate_fresh_component():
-    result = compare_pulse(
-        identity=IDENTITY, baseline=BASELINE, now=NOW,
-        evidence={"price": observation(102, "2026-12-01T15:00:00Z"),
-                  "delta": observation(0.4)},
-    )
-    assert result["state"] == "deteriorating"
-    assert set(result["components"]) == {"delta"}
-
-
-@pytest.mark.parametrize("chain", [
-    {"calls": []},
-    {"calls": {"20261218": []}},
-    {"calls": {"20261218": {"100.0": {"_meta": "invalid"}}}},
-    {"calls": {"20261218": {"100.0": {"_meta": {"field_asof": []}}}}},
-])
-def test_malformed_option_chain_metadata_is_unavailable(chain):
-    from src.intraday_pulse_job import _option_evidence
-
-    assert _option_evidence(chain, IDENTITY, BASELINE, NOW) == {}
-
-
-def test_option_evidence_uses_canonical_number_and_greek_guards():
-    from src.intraday_pulse_job import _option_evidence
-
-    timestamp = "2026-12-01T15:55:00Z"
-    contract = {
-        "bid": "1", "ask": 1.5, "delta": 0.4,
-        "_meta": {"delta_source": "provider", "greeks_valid": False,
-                  "field_asof": {"bid": timestamp, "ask": timestamp, "delta": timestamp}},
-    }
-    chain = {"calls": {"20261218": {"100.0": contract}}}
-    assert _option_evidence(chain, IDENTITY, {"premium_received": 2}, NOW) == {}
 
 
 class _PulseCosmos:
@@ -262,11 +203,6 @@ class _PulseCosmos:
         return []
 
 
-class _EmptyCache:
-    def get(self, symbol):
-        return None
-
-
 def _fresh_info(_symbol):
     return {"regularMarketPrice": 101, "regularMarketTime": NOW.timestamp() - 60}
 
@@ -276,7 +212,7 @@ def test_one_failed_baseline_preserves_it_and_updates_other_position(monkeypatch
     cosmos.broken.add("p1")
     monkeypatch.setattr("src.intraday_pulse_job._fetch_yf_info", _fresh_info)
     with pytest.raises(PulseRunError) as error:
-        asyncio.run(run_intraday_pulse(cosmos, _EmptyCache(), now=NOW))
+        asyncio.run(run_intraday_pulse(cosmos, now=NOW))
     assert error.value.summary == {"positions": 1, "failed": 1, "cleanup_failed": 0}
     records = cosmos.docs["MSFT"]["records"]
     assert records["p1"] == cosmos.records["p1"]
@@ -287,7 +223,7 @@ def test_provider_failure_preserves_last_good_and_reports_failure(monkeypatch):
     cosmos = _PulseCosmos()
     monkeypatch.setattr("src.intraday_pulse_job._fetch_yf_info", lambda symbol: None)
     with pytest.raises(PulseRunError) as error:
-        asyncio.run(run_intraday_pulse(cosmos, _EmptyCache(), now=NOW))
+        asyncio.run(run_intraday_pulse(cosmos, now=NOW))
     assert error.value.summary["failed"] == 2
     assert cosmos.docs["MSFT"]["records"] == cosmos.records
     assert cosmos.writes == []
@@ -317,7 +253,7 @@ def test_failed_symbol_does_not_prevent_later_symbol_updates(monkeypatch):
     monkeypatch.setattr("src.intraday_pulse_job._fetch_yf_info", fetch)
     cosmos = Cosmos()
     with pytest.raises(PulseRunError) as error:
-        asyncio.run(run_intraday_pulse(cosmos, _EmptyCache(), now=NOW))
+        asyncio.run(run_intraday_pulse(cosmos, now=NOW))
     assert error.value.summary == {"positions": 2, "failed": 1, "cleanup_failed": 0}
     assert calls == ["AAPL", "MSFT"]
     assert cosmos.docs["MSFT"]["records"]["p2"]["baseline"]["activity_id"] == "new-p2"
@@ -339,7 +275,7 @@ def test_provider_timeout_is_bounded_and_coalesces_hung_requests(monkeypatch):
     try:
         for _ in range(2):
             with pytest.raises(PulseRunError):
-                asyncio.run(run_intraday_pulse(cosmos, _EmptyCache(), now=NOW))
+                asyncio.run(run_intraday_pulse(cosmos, now=NOW))
         assert time.monotonic() - start < 1
         assert calls == ["MSFT"]
         assert cosmos.docs["MSFT"]["records"] == cosmos.records
@@ -366,11 +302,11 @@ def test_disabled_monitor_positions_are_not_fetched(monkeypatch):
         lambda symbol: calls.append(symbol) or _fresh_info(symbol),
     )
     config = {"scheduler": {"agents": {"open_call_monitor": False}}}
-    asyncio.run(run_intraday_pulse(cosmos, _EmptyCache(), now=NOW, config=config))
+    asyncio.run(run_intraday_pulse(cosmos, now=NOW, config=config))
     assert calls == ["MSFT"]
     assert set(cosmos.docs["MSFT"]["records"]) == {"p2"}
     config["scheduler"]["agents"]["open_put_monitor"] = False
-    asyncio.run(run_intraday_pulse(cosmos, _EmptyCache(), now=NOW, config=config))
+    asyncio.run(run_intraday_pulse(cosmos, now=NOW, config=config))
     assert calls == ["MSFT"]
     assert cosmos.docs == {}
 

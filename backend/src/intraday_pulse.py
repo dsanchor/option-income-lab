@@ -1,9 +1,9 @@
 """Pure, informational intraday comparison against one monitor activity.
 
-Gap uses the dashboard convention (underlying minus strike, divided by
-strike). A 0.25/0.75/1.5 percentage-point gap move, 0.025/0.075/0.15
-absolute-delta move, or 2/5/10 percentage-point P&L move earns level 1/2/3.
-Opposing meaningful component directions are mixed, not averaged away.
+Only the underlying price is compared, expressed as gap to strike using the
+dashboard convention (underlying minus strike, divided by strike). A
+0.25/0.75/1.5 percentage-point gap move earns level 1/2/3. Delta and P&L are
+not compared: there is no fresh, provider-timestamped option data for them.
 This is not a trade recommendation.
 """
 
@@ -56,11 +56,11 @@ def compare_pulse(
     now: datetime,
     max_age_seconds: int = 1200,
 ) -> dict:
-    """Compare independently timestamped metrics; unknown inputs fail closed.
+    """Compare the latest price with the baseline; unknown inputs fail closed.
 
     ``baseline`` must carry an activity id and the exact position identity.
-    Evidence entries are ``{value, as_of}``; as_of is a provider-observation
-    timestamp, not the time the job fetched or derived the value.
+    ``evidence["price"]`` is ``{value, as_of}``; as_of is a provider-observation
+    timestamp, not the time the job fetched the value.
     """
     unavailable = {"state": "unavailable", "level": 0, "components": {}}
     if now.tzinfo is None or max_age_seconds <= 0:
@@ -81,75 +81,38 @@ def compare_pulse(
     if baseline_time is None or baseline_time > now:
         return unavailable
 
-    components = {}
-    directions = []
-    levels = []
-    specs = (
-        ("price", "underlying_price", (0.25, 0.75, 1.5)),
-        ("delta", "delta", (0.025, 0.075, 0.15)),
-        ("pnl_pct", "pnl_pct", (2.0, 5.0, 10.0)),
-    )
-    for metric, baseline_key, thresholds in specs:
-        observation = evidence.get(metric)
-        if not isinstance(observation, dict):
-            continue
-        current = _number(observation.get("value"))
-        prior = _number(baseline.get(baseline_key))
-        observed_at = _time(observation.get("as_of"))
-        if current is None or prior is None or observed_at is None:
-            continue
-        age = (now - observed_at).total_seconds()
-        if age < 0 or age > max_age_seconds or observed_at < baseline_time:
-            continue
-        if metric == "price":
-            if current <= 0 or prior <= 0:
-                continue
-            change = (current - prior) / strike * 100
-            benefit = -change if option_type == "call" else change
-        elif metric == "delta":
-            if abs(current) > 1 or abs(prior) > 1:
-                continue
-            change = abs(current) - abs(prior)
-            benefit = -change
-        else:
-            change = current - prior
-            benefit = change
-        level = sum(abs(benefit) >= threshold for threshold in thresholds)
-        direction = 0 if not level else (1 if benefit > 0 else -1)
-        components[metric] = {
-            "baseline": prior,
-            "now": current,
-            "change": change,
-            "as_of": observation["as_of"],
-            "direction": direction,
-            "level": level,
-        }
-        if metric == "pnl_pct":
-            components[metric]["mark"] = observation.get("mark")
-            components[metric]["ask"] = observation.get("ask")
-        if direction:
-            directions.append(direction)
-            levels.append(level)
-
-    if not components:
-        return {
-            **unavailable,
-            "activity_id": baseline["activity_id"],
-            "baseline_at": baseline["timestamp"],
-        }
-    state = (
-        "mixed" if 1 in directions and -1 in directions
-        else "improving" if 1 in directions
-        else "deteriorating" if -1 in directions
-        else "unchanged"
-    )
-    return {
-        "state": state,
-        "level": max(levels, default=0),
+    result = {
+        **unavailable,
         "activity_id": baseline["activity_id"],
         "baseline_at": baseline["timestamp"],
-        "components": components,
     }
+    observation = evidence.get("price")
+    if not isinstance(observation, dict):
+        return result
+    current = _number(observation.get("value"))
+    prior = _number(baseline.get("underlying_price"))
+    observed_at = _time(observation.get("as_of"))
+    if current is None or prior is None or observed_at is None or current <= 0 or prior <= 0:
+        return result
+    age = (now - observed_at).total_seconds()
+    if age < 0 or age > max_age_seconds or observed_at < baseline_time:
+        return result
+
+    change = (current - prior) / strike * 100
+    benefit = -change if option_type == "call" else change
+    level = sum(abs(benefit) >= threshold for threshold in (0.25, 0.75, 1.5))
+    direction = 0 if not level else (1 if benefit > 0 else -1)
+    result["state"] = {1: "improving", -1: "deteriorating", 0: "unchanged"}[direction]
+    result["level"] = level
+    result["components"] = {"price": {
+        "baseline": prior,
+        "now": current,
+        "change": change,
+        "as_of": observation["as_of"],
+        "direction": direction,
+        "level": level,
+    }}
+    return result
 
 
 def pulse_status_signature(documents: dict, enabled: dict, now: datetime) -> str | None:

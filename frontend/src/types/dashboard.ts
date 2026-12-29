@@ -7,12 +7,10 @@ export interface PulseComponent {
   as_of: string;
   direction: number;
   level: number;
-  ask?: number | null;
-  mark?: number | null;
 }
 
 export interface IntradayPulse {
-  state: "improving" | "deteriorating" | "unchanged" | "mixed" | "unavailable";
+  state: "improving" | "deteriorating" | "unchanged" | "unavailable";
   level: number;
   activity_id?: string;
   baseline_at?: string;

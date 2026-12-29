@@ -209,27 +209,24 @@ export default function DashboardAgentTables({ tables }: { tables: AgentTable[] 
           {(pulseRow.pulse?.activity_id || pulseRow.recent_activities?.[0]?.id) ? (
             <p className="mt-3 text-sm">Baseline: <Link className="text-accent-blue underline" href={`/activities/${encodeURIComponent(pulseRow.pulse?.activity_id || pulseRow.recent_activities?.[0]?.id || "")}`}>original activity</Link> · {pulseRow.pulse?.baseline_at || pulseRow.recent_activities?.[0]?.timestamp}</p>
           ) : <p className="mt-3 text-sm">No valid current baseline or fresh comparison is available.</p>}
-          <dl className="mt-3 space-y-3 text-sm">
-            {(["price", "delta", "pnl_pct"] as const).map((metric) => {
-              const component = pulseRow.pulse?.components[metric];
-              return (
-                <div key={metric}>
-                  <dt className="font-semibold">{metric === "price" ? "Price / gap" : metric === "delta" ? "Delta" : "P&L (mark estimate)"}</dt>
-                  <dd>{component ? (
-                    <>Baseline {component.baseline.toFixed(2)} → now {component.now.toFixed(2)}; change {component.change >= 0 ? "+" : ""}{component.change.toFixed(2)}{metric === "price" ? " gap percentage points" : metric === "pnl_pct" ? " percentage points" : " absolute delta"} · observed {component.as_of}
-                      {metric === "price" && Number.isFinite(Number(pulseRow.strike)) && Number(pulseRow.strike) > 0 && <> · gap {((component.baseline - Number(pulseRow.strike)) / Number(pulseRow.strike) * 100).toFixed(2)}% → {((component.now - Number(pulseRow.strike)) / Number(pulseRow.strike) * 100).toFixed(2)}%</>}
-                      {metric === "pnl_pct" && component.ask != null && <> · buy-to-close ask {component.ask.toFixed(2)} (not the mark)</>}
-                      <span className="mt-1 block text-text-muted">
-                        {component.direction > 0 ? "Improved" : component.direction < 0 ? "Deteriorated" : "No significant change"}
-                        {metric === "price" ? `: ${pulseRow.option_type === "call" ? "a lower underlying price reduces short CALL moneyness risk" : "a higher underlying price reduces short PUT moneyness risk"}.` : metric === "delta" ? ": lower absolute delta reduces directional exposure." : ": a higher estimated captured premium improves the mark result."}
-                      </span>
-                    </>
-                  ) : "Unavailable or stale"}</dd>
-                </div>
-              );
-            })}
-          </dl>
-          <p className="mt-4 text-xs text-text-muted">Deadbands: gap 0.25, 0.75, 1.5 percentage points; absolute delta 0.025, 0.075, 0.15; P&amp;L 2, 5, 10 percentage points. Conflicting meaningful moves are mixed. Evidence older than 20 minutes is unavailable.</p>
+          {(() => {
+            const price = pulseRow.pulse?.components.price;
+            if (!price) return <p className="mt-3 text-sm">Price and gap: unavailable or stale</p>;
+            const strike = Number(pulseRow.strike);
+            const gap = (value: number) => ((value - strike) / strike * 100).toFixed(2);
+            return (
+              <div className="mt-3 text-sm">
+                <p><span className="font-semibold">Price</span> {price.baseline.toFixed(2)} → {price.now.toFixed(2)}</p>
+                {strike > 0 && <p><span className="font-semibold">Gap</span> {gap(price.baseline)}% → {gap(price.now)}% ({price.change >= 0 ? "+" : ""}{price.change.toFixed(2)} points)</p>}
+                <p className="mt-1 text-text-muted">
+                  {price.direction > 0 ? "Improved" : price.direction < 0 ? "Deteriorated" : "No significant change"}
+                  {`: ${pulseRow.option_type === "call" ? "a lower underlying price reduces short CALL moneyness risk" : "a higher underlying price reduces short PUT moneyness risk"}.`}
+                </p>
+                <p className="mt-1 text-text-muted">Observed {price.as_of}</p>
+              </div>
+            );
+          })()}
+          <p className="mt-4 text-xs text-text-muted">Levels: gap moves of 0.25, 0.75 and 1.5 percentage points. Quotes older than 20 minutes are unavailable.</p>
         </AccessibleDialog>
       )}
       {historyRow?.position_id && (
@@ -363,7 +360,7 @@ export default function DashboardAgentTables({ tables }: { tables: AgentTable[] 
                               className={`inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap rounded px-1 font-mono text-xs font-semibold hover:bg-bg-hover ${row.pulse?.state === "improving" ? "text-accent-green" : row.pulse?.state === "deteriorating" ? "text-accent-red" : "text-text-muted"}`}
                               onClick={(event) => { event.stopPropagation(); setPulseRow(row); }}
                             >
-                              {row.pulse?.state === "improving" ? "▲".repeat(Math.max(1, Math.min(3, row.pulse.level))) : row.pulse?.state === "deteriorating" ? "▼".repeat(Math.max(1, Math.min(3, row.pulse.level))) : row.pulse?.state === "mixed" ? "↔" : row.pulse?.state === "unchanged" ? "=" : "—"}
+                              {row.pulse?.state === "improving" ? "▲".repeat(Math.max(1, Math.min(3, row.pulse.level))) : row.pulse?.state === "deteriorating" ? "▼".repeat(Math.max(1, Math.min(3, row.pulse.level))) : row.pulse?.state === "unchanged" ? "=" : "—"}
                             </button>
                           </td>
                         )}
@@ -396,8 +393,8 @@ export default function DashboardAgentTables({ tables }: { tables: AgentTable[] 
                                 "—"
                               )}
                             </td>
-                            <td className={TDNUM} title={row.pulse?.components.delta ? `Pulse delta observed ${row.pulse.components.delta.as_of}` : "Last available delta; no fresh pulse delta"}>{row.delta != null ? row.delta.toFixed(2) : "—"}</td>
-                            <td className={TDNUM} title={row.pulse?.components.pnl_pct ? `Pulse mark estimate observed ${row.pulse.components.pnl_pct.as_of}` : "Last available P&L; no fresh pulse option quote"}>
+                            <td className={TDNUM} title="Delta from the last monitoring activity">{row.delta != null ? row.delta.toFixed(2) : "—"}</td>
+                            <td className={TDNUM} title="P&L from the last monitoring activity">
                               {row.pnl_pct != null ? (
                                 <span
                                   style={{
