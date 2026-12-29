@@ -22,8 +22,8 @@ Balanced stocks are the default category — they pay dividends but don't qualif
 - **WAIT threshold**: premium < 0.7% of strike price
 
 ### IV Requirements
-- **IV Rank**: ≥ 35 preferred
-- **WAIT if**: IV Rank < 20 AND premium below minimum
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum
 
 ### Technical Adjustments
 - Follow standard cash-secured put technical analysis

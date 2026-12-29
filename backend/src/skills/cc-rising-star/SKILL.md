@@ -25,8 +25,8 @@ Covered calls should be used very selectively — the primary thesis is growth, 
 - **Rationale**: Only sell calls when premium is worth the upside risk. Higher IV in these stocks naturally produces more premium at low delta.
 
 ### IV Requirements
-- **IV Rank**: ≥ 40 preferred
-- **WAIT if**: IV Rank < 25 — premium won't justify the upside cap
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum — premium won't justify the upside cap
 - **Rationale**: Rising Stars have naturally higher IV; a moderate bar ensures meaningful premium.
 
 ### Technical Adjustments

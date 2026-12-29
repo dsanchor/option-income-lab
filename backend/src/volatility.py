@@ -27,6 +27,13 @@ TRADING_DAYS = 252
 RICH_THRESHOLD = 1.20   # IV >= 1.2x HV → premium is rich (favours selling)
 CHEAP_THRESHOLD = 0.90  # IV < 0.9x HV → premium is cheap (avoid selling)
 
+# Reliability caveats. A single daily move is a "jump" when it is both large in
+# absolute terms and far outside the rest of the HV window.
+JUMP_MIN_MOVE = 0.05
+JUMP_MULTIPLE = 3.0
+ATM_DTE_RANGE = (14, 60)
+PLAUSIBLE_RATIO_RANGE = (0.5, 2.5)
+
 
 def historical_volatility(
     closes: Sequence[float],
@@ -224,8 +231,12 @@ def build_volatility_summary(
         "hv_window": hv_window,
         "iv_hv_ratio": None,
         "richness": None,
+        "recent_jump_pct": None,
     }
     try:
+        jump = _recent_jump(closes, hv_window)
+        summary["recent_jump_pct"] = round(jump * 100, 1) if jump is not None else None
+
         hv = historical_volatility(closes, window=hv_window)
         summary["hv"] = round(hv, 4) if hv is not None else None
 
@@ -245,7 +256,68 @@ def build_volatility_summary(
     return summary
 
 
-def format_volatility_block(summary: Optional[dict]) -> str:
+def _recent_jump(closes: Sequence[float], window: int) -> Optional[float]:
+    """Largest outlier daily move (signed, decimal) within the HV window."""
+    clean = [float(c) for c in (closes or []) if c is not None and _is_finite(c) and float(c) > 0]
+    moves = [cur / prev - 1 for prev, cur in zip(clean[:-1], clean[1:])][-window:]
+    if len(moves) < 5:
+        return None
+    biggest = max(moves, key=abs)
+    rest = sorted(abs(m) for m in moves)[:-1]
+    typical = math.sqrt(sum(m * m for m in rest) / len(rest))
+    if abs(biggest) < JUMP_MIN_MOVE or abs(biggest) < JUMP_MULTIPLE * typical:
+        return None
+    return biggest
+
+
+def volatility_caveats(
+    summary: Optional[dict],
+    next_earnings_date: Optional[str] = None,
+    today: Optional[date] = None,
+) -> list:
+    """Reasons why the IV/HV ratio may mislead, as ``(short, explanation)`` pairs."""
+    if not summary or summary.get("iv_hv_ratio") is None:
+        return []
+    today = today or datetime.utcnow().date()
+    ratio = summary["iv_hv_ratio"]
+    dte = summary.get("atm_dte")
+    caveats = []
+
+    earnings = _parse_exp_key(str(next_earnings_date or "")[:10])
+    if earnings is not None:
+        days = (earnings - today).days
+        if 0 <= days <= (dte or 30):
+            caveats.append((
+                f"earnings in {days}d",
+                f"Earnings on {earnings.isoformat()} fall before the expiration used for IV: "
+                "IV is inflated by the event, so premium can look richer than it is.",
+            ))
+    jump = summary.get("recent_jump_pct")
+    if jump is not None:
+        caveats.append((
+            f"recent {jump:+.1f}% move",
+            f"A {jump:+.1f}% one-day move (earnings or other news) is inside the HV window: "
+            "HV is inflated, so premium can look cheaper than it is.",
+        ))
+    low, high = PLAUSIBLE_RATIO_RANGE
+    if ratio < low or ratio > high:
+        caveats.append((
+            "check IV data",
+            f"An IV/HV of {ratio:.2f} is unusual: the quoted IV may be stale or wrong. "
+            "Verify it against the broker.",
+        ))
+    if dte is not None and not ATM_DTE_RANGE[0] <= dte <= ATM_DTE_RANGE[1]:
+        caveats.append((
+            f"IV from {dte}d expiry",
+            f"No expiration near 30 days: IV comes from a {dte}-day one and is less comparable.",
+        ))
+    return caveats
+
+
+def format_volatility_block(
+    summary: Optional[dict],
+    next_earnings_date: Optional[str] = None,
+) -> str:
     """Render a compact, agent-readable volatility block.
 
     Returns an empty string when there is no usable signal so callers can skip
@@ -275,6 +347,8 @@ def format_volatility_block(summary: Optional[dict]) -> str:
             "cheap": "IV is CHEAP vs. realized movement → premium selling is poorly compensated; be cautious.",
         }.get(richness, "")
         lines.append(f"- IV/HV ratio: {ratio:.2f} ({richness}). {guidance}")
+    for _short, explanation in volatility_caveats(summary, next_earnings_date):
+        lines.append(f"- CAVEAT: {explanation}")
     if not lines:
         return ""
     return (

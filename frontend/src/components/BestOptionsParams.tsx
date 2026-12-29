@@ -29,10 +29,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
  * (backend/src/best_options.py, design §6) — the single source of truth for what
  * the scorer actually consumed. Never re-derives thresholds/colours itself.
  *
- * Two disclosures are mandatory per the design, not optional: `category.defaulted`
- * (we are guessing the stock's profile) and `iv_rank_enforced: false` (a green row
- * here can coexist with a past agent WAIT that cited IV Rank — that is intended,
- * not a bug, but it must be visible).
+ * One disclosure is mandatory per the design: `category.defaulted` (we are
+ * guessing the stock's profile).
  */
 export default function BestOptionsParams({ parameters }: { parameters: BestOptionsParameters }) {
   const cat = parameters.category;
@@ -82,17 +80,6 @@ export default function BestOptionsParams({ parameters }: { parameters: BestOpti
           {parameters.earnings.known ? fmtDate(parameters.earnings.next_earnings_date) : "Unknown"}
         </Field>
       </div>
-
-      {!parameters.iv_rank_enforced && (
-        <div role="note" className="flex items-start gap-2 rounded-[var(--radius)] border border-accent-orange/40 bg-accent-orange/10 px-3 py-2 text-xs text-accent-orange">
-          <AlertTriangle aria-hidden="true" size={15} className="mt-0.5 shrink-0" />
-          <span>
-            IV Rank floor (calls {th.call.iv_rank_min != null ? th.call.iv_rank_min : "n/a"}, puts{" "}
-            {th.put.iv_rank_min != null ? th.put.iv_rank_min : "n/a"}) is <strong>not enforced</strong> on this
-            page. {parameters.iv_rank_note}
-          </span>
-        </div>
-      )}
 
       {!parameters.earnings.known && (
         <div role="note" className="flex items-start gap-2 rounded-[var(--radius)] border border-border bg-bg-input px-3 py-2 text-xs text-text-muted">

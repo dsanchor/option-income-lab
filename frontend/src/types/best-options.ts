@@ -22,7 +22,6 @@ export interface BestOptionsThresholds {
   delta_hi: number;
   premium_min_pct: number;
   premium_wait_pct: number;
-  iv_rank_min: number | null;
 }
 
 /** Thresholds genuinely differ per strategy (e.g. `premium_min_pct` 0.8 for
@@ -99,8 +98,6 @@ export interface BestOptionsParameters {
   thresholds: BestOptionsThresholdsBySide;
   thresholds_source: BestOptionsSourceBySide;
   skill_reference: BestOptionsSourceBySide;
-  iv_rank_enforced: boolean;
-  iv_rank_note: string;
   dte: BestOptionsDte;
   premium: BestOptionsPremiumMeta;
   liquidity: BestOptionsLiquidityMeta;

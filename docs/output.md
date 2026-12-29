@@ -25,7 +25,7 @@ Each activity document in CosmosDB:
   "strike": 60.0,
   "expiration": "2026-04-17",
   "iv": 32.5,
-  "reason": "IV Rank elevated with strong technical support; selling 30-delta call",
+  "reason": "IV rich vs. realized volatility with strong technical support; selling 30-delta call",
   "confidence": "high",
   "risk_flags": [],
   "risk_rating": 3,

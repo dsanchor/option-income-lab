@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from src.options_math import executable_buyback_ask
 from src.sell_dividend_policy import UNAVAILABLE_EX_DIVIDEND_NOTE
+from src.volatility import CHEAP_THRESHOLD, classify_richness, volatility_caveats
 
 SCHEMA_VERSION = 1
 
@@ -69,27 +70,22 @@ CATEGORY_THRESHOLDS_CC: Dict[str, Dict[str, Any]] = {
     "aristocrat": {
         "delta_lo": 0.20, "delta_hi": 0.30,
         "premium_min_pct": 0.5, "premium_wait_pct": 0.3,
-        "iv_rank_min": None,
     },
     "compounder": {
         "delta_lo": 0.15, "delta_hi": 0.25,
         "premium_min_pct": 0.6, "premium_wait_pct": 0.4,
-        "iv_rank_min": 30,
     },
     "balanced": {
         "delta_lo": 0.20, "delta_hi": 0.30,
         "premium_min_pct": 0.8, "premium_wait_pct": 0.5,
-        "iv_rank_min": 35,
     },
     "high_yield": {
         "delta_lo": 0.25, "delta_hi": 0.35,
         "premium_min_pct": 0.8, "premium_wait_pct": 0.5,
-        "iv_rank_min": 30,
     },
     "rising_star": {
         "delta_lo": 0.10, "delta_hi": 0.20,
         "premium_min_pct": 0.8, "premium_wait_pct": 0.5,
-        "iv_rank_min": 40,
     },
 }
 
@@ -97,27 +93,22 @@ CATEGORY_THRESHOLDS_CSP: Dict[str, Dict[str, Any]] = {
     "aristocrat": {
         "delta_lo": 0.25, "delta_hi": 0.35,
         "premium_min_pct": 0.8, "premium_wait_pct": 0.5,
-        "iv_rank_min": None,
     },
     "compounder": {
         "delta_lo": 0.20, "delta_hi": 0.30,
         "premium_min_pct": 1.0, "premium_wait_pct": 0.6,
-        "iv_rank_min": 30,
     },
     "balanced": {
         "delta_lo": 0.20, "delta_hi": 0.30,
         "premium_min_pct": 1.2, "premium_wait_pct": 0.7,
-        "iv_rank_min": 35,
     },
     "high_yield": {
         "delta_lo": 0.25, "delta_hi": 0.35,
         "premium_min_pct": 1.0, "premium_wait_pct": 0.6,
-        "iv_rank_min": 25,
     },
     "rising_star": {
         "delta_lo": 0.15, "delta_hi": 0.25,
         "premium_min_pct": 1.2, "premium_wait_pct": 0.8,
-        "iv_rank_min": 40,
     },
 }
 
@@ -138,7 +129,6 @@ CATEGORY_THRESHOLDS: Dict[str, Dict[str, Dict[str, Any]]] = {
             "delta_range": (vals["delta_lo"], vals["delta_hi"]),
             "premium_min_pct": vals["premium_min_pct"],
             "premium_wait_pct": vals["premium_wait_pct"],
-            "iv_rank_min": vals["iv_rank_min"],
         }
         for cat, vals in CATEGORY_THRESHOLDS_CC.items()
     },
@@ -147,7 +137,6 @@ CATEGORY_THRESHOLDS: Dict[str, Dict[str, Dict[str, Any]]] = {
             "delta_range": (vals["delta_lo"], vals["delta_hi"]),
             "premium_min_pct": vals["premium_min_pct"],
             "premium_wait_pct": vals["premium_wait_pct"],
-            "iv_rank_min": vals["iv_rank_min"],
         }
         for cat, vals in CATEGORY_THRESHOLDS_CSP.items()
     },
@@ -484,26 +473,40 @@ def _premium_floor_rule(
     )
 
 
-def _iv_rank_rule(rule_id: str, label: str, activity_data: Dict, thresholds: Dict[str, Any], category_key: str) -> Dict[str, Any]:
-    iv = _to_float(activity_data.get("iv"))
-    iv_rank = _to_float(activity_data.get("iv_rank"))
-    iv_min = thresholds.get("iv_rank_min")
-    if iv_rank is None:
+def _iv_hv_rule(
+    rule_id: str,
+    category_key: str,
+    volatility: Optional[Dict[str, Any]],
+    next_earnings_date: Optional[str],
+) -> Dict[str, Any]:
+    """Premium richness from application-computed volatility, never model output."""
+    volatility = volatility or {}
+    ratio = _finite_float(volatility.get("iv_hv_ratio"))
+    # Aristocrats have structurally low IV, so a cheap ratio is not a warning.
+    expected = None if category_key == "aristocrat" else f"IV/HV \u2265 {CHEAP_THRESHOLD:.2f}"
+    if ratio is None:
         return _rule(
-            rule_id, label, "volatility", STATUS_UNKNOWN,
-            None, "IV Rank unavailable", "deterministic",
+            rule_id, "IV/HV", "volatility", STATUS_UNKNOWN,
+            expected, "IV/HV unavailable", "deterministic",
             blocking=False, data_refs={"category": category_key},
         )
-    if iv_min is not None and iv_rank < iv_min:
-        status = STATUS_WARNING
-        observed = f"IV {iv}% (Rank {int(iv_rank)}) \u2014 below category min {int(iv_min)}" if iv is not None else f"IV Rank {int(iv_rank)} \u2014 below category min {int(iv_min)}"
-    else:
-        status = STATUS_INFORMATIONAL
-        observed = f"IV {iv}% (Rank {int(iv_rank)})" if iv is not None else f"IV Rank {int(iv_rank)}"
+    richness = classify_richness(ratio)
+    status = (
+        STATUS_WARNING if richness == "cheap" and expected is not None
+        else STATUS_INFORMATIONAL
+    )
+    caveats = volatility_caveats(volatility, next_earnings_date)
+    observed = (
+        f"IV {volatility['atm_iv'] * 100:.1f}% / HV {volatility['hv'] * 100:.1f}% "
+        f"= {ratio:.2f} ({richness})"
+    )
+    if caveats:
+        observed += " \u2014 caution: " + ", ".join(short for short, _ in caveats)
     return _rule(
-        rule_id, label, "volatility", status, None, observed, "deterministic",
+        rule_id, "IV/HV", "volatility", status, expected, observed, "deterministic",
         blocking=False,
-        data_refs={"iv": iv, "iv_rank": iv_rank, "category_iv_min": iv_min},
+        detail=" ".join(explanation for _, explanation in caveats) or None,
+        data_refs={"iv_hv_ratio": ratio, "atm_dte": volatility.get("atm_dte")},
     )
 
 
@@ -541,7 +544,12 @@ def _technical_bias_rule(rule_id: str, label: str, activity_data: Dict) -> Dict[
 # 3.1 — Covered Call rules
 # ---------------------------------------------------------------------------
 
-def build_covered_call_rules(activity_data: Dict, category: Optional[str]) -> List[Dict[str, Any]]:
+def build_covered_call_rules(
+    activity_data: Dict,
+    category: Optional[str],
+    volatility: Optional[Dict[str, Any]] = None,
+    next_earnings_date: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     cat_key = _normalize_category(category)
     thresholds = CATEGORY_THRESHOLDS_CC[cat_key]
     risk_flags = _risk_flags(activity_data)
@@ -551,7 +559,7 @@ def build_covered_call_rules(activity_data: Dict, category: Optional[str]) -> Li
         _dte_cap_rule("cc_dte_cap", "DTE \u2264 45", activity_data),
         _delta_range_rule("cc_delta_range", "Delta Range", activity_data, thresholds, cat_key),
         _premium_floor_rule("cc_premium_floor", "Premium Floor", activity_data, thresholds, cat_key, "stock price"),
-        _iv_rank_rule("cc_iv_rank", "IV Rank", activity_data, thresholds, cat_key),
+        _iv_hv_rule("cc_iv_hv", cat_key, volatility, next_earnings_date),
     ]
 
     rules.append(_sell_ex_dividend_rule(
@@ -594,7 +602,12 @@ def build_covered_call_rules(activity_data: Dict, category: Optional[str]) -> Li
 # 3.2 — Cash-Secured Put rules
 # ---------------------------------------------------------------------------
 
-def build_cash_secured_put_rules(activity_data: Dict, category: Optional[str]) -> List[Dict[str, Any]]:
+def build_cash_secured_put_rules(
+    activity_data: Dict,
+    category: Optional[str],
+    volatility: Optional[Dict[str, Any]] = None,
+    next_earnings_date: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     cat_key = _normalize_category(category)
     thresholds = CATEGORY_THRESHOLDS_CSP[cat_key]
     risk_flags = _risk_flags(activity_data)
@@ -641,7 +654,7 @@ def build_cash_secured_put_rules(activity_data: Dict, category: Optional[str]) -
                 data_refs={"strike": strike, "support_level": support},
             ))
 
-    rules.append(_iv_rank_rule("csp_iv_rank", "IV Rank", activity_data, thresholds, cat_key))
+    rules.append(_iv_hv_rule("csp_iv_hv", cat_key, volatility, next_earnings_date))
 
     rules.append(_sell_ex_dividend_rule(
         "csp_ex_div_check", activity_data,
@@ -2251,11 +2264,14 @@ def build_rule_evaluation(
     category: Optional[str] = None,
     enrichment_data: Optional[Dict[str, Any]] = None,
     ex_dividend_evidence: dict[str, Any] | None = None,
+    volatility: dict[str, Any] | None = None,
+    next_earnings_date: str | None = None,
 ) -> Dict[str, Any]:
     """Build the rule_evaluation object from parsed activity JSON.
 
     Purely deterministic post-processing — reads fields the LLM already
-    produced. Never raises; missing data degrades individual rules to
+    produced, except ``volatility`` and ``next_earnings_date``, which are
+    application data for the sell-side IV/HV rule. Never raises; missing data degrades individual rules to
     ``status: "unknown"``.
 
     For monitor agent types (`open_call_monitor` / `open_put_monitor`), a
@@ -2299,9 +2315,9 @@ def build_rule_evaluation(
         )
 
     if agent_type == "covered_call":
-        rules = build_covered_call_rules(activity_data, category)
+        rules = build_covered_call_rules(activity_data, category, volatility, next_earnings_date)
     elif agent_type == "cash_secured_put":
-        rules = build_cash_secured_put_rules(activity_data, category)
+        rules = build_cash_secured_put_rules(activity_data, category, volatility, next_earnings_date)
     elif agent_type == "buy_tracker":
         rules = build_buy_tracker_rules(activity_data, enrichment_data)
     else:

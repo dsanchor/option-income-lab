@@ -24,8 +24,7 @@ Premium income supplements an already reliable dividend stream.
 - **Rationale**: Aristocrats have structurally low IV. Requiring 1%+ premium means you almost never sell calls on them. The dividend yield (≥2%) compensates — total return = premium + dividend.
 
 ### IV Requirements
-- **IV Rank**: No minimum requirement (Aristocrats rarely have elevated IV)
-- **IV Percentile**: No minimum requirement
+- **IV/HV**: No minimum requirement, informational only (Aristocrats rarely have elevated IV)
 - **Rationale**: Low IV is the norm for these stocks, not a warning sign. Premium is lower but so is assignment risk.
 
 ### Technical Adjustments

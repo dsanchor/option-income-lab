@@ -44,7 +44,7 @@ SUPERVISOR_OUTPUT_SCHEMA = {
                         "type": "string",
                         "description": (
                             "Specific data point backing this argument "
-                            "(price, delta, IV rank, DTE, premium, etc.)."
+                            "(price, delta, IV/HV, DTE, premium, etc.)."
                         ),
                     },
                 },
@@ -151,7 +151,7 @@ Check these potential issues (flag only genuine findings, max 3):
    after rolling is only $Y. Is that marginal improvement worth the
    execution risk?"
 3. **Close-and-reenter:** "Why not close the position entirely and wait
-   for a better entry? Current IV rank is only Z — fresh premium is
+   for a better entry? Current IV/HV is only Z — fresh premium is
    thin."
 4. **Time decay advantage:** "With only N DTE left, theta is
    accelerating — waiting a few more days could let the call expire
@@ -291,9 +291,9 @@ if any of these risk factors were overlooked.
 
 Check these potential issues (flag only genuine findings, max 3):
 
-1. **IV rank reality check:** "IV rank is X — is there genuinely
-   enough edge? Historical premium at this IV percentile has been
-   only $Y on average."
+1. **IV/HV reality check:** "IV/HV is X — is there genuinely
+   enough edge, or is the ratio distorted by earnings or a recent
+   price jump?"
 2. **Earnings proximity:** "Earnings in N days — entering now exposes
    the position to a binary event. Why not wait until after?"
 3. **Technical headwinds:** "Oscillators/MAs show momentum AGAINST
@@ -337,7 +337,7 @@ Check these potential issues (flag only genuine findings, max 3):
 
 1. **Support/resistance alignment:** "Price is actually at a key level
    (S1 at $X) — this IS a good entry point."
-2. **Elevated IV:** "IV rank is at X — premium is richer than usual.
+2. **Elevated IV:** "IV/HV is X — premium is rich vs. realized movement.
    The 'not now' may be leaving money on the table."
 3. **Opportunity cost accumulation:** "Agent has passed on this symbol
    for N consecutive cycles — capital is sitting idle while premium
@@ -376,14 +376,14 @@ _AGENT_CONTEXT: dict[str, str] = {
     "covered_call": (
         "The primary agent is a **Covered Call Watchlist Agent**. "
         "It scans for opportunities to SELL new call options against "
-        "owned stock. Key factors: IV rank, technical setup, premium "
+        "owned stock. Key factors: IV/HV, technical setup, premium "
         "adequacy, earnings proximity, resistance levels for strike "
         "selection, delta 0.20–0.35 target range."
     ),
     "cash_secured_put": (
         "The primary agent is a **Cash-Secured Put Watchlist Agent**. "
         "It scans for opportunities to SELL new put options backed by "
-        "cash. Key factors: IV rank, support levels, fundamental "
+        "cash. Key factors: IV/HV, support levels, fundamental "
         "strength, premium adequacy, earnings proximity, delta "
         "0.20–0.35 target range."
     ),
@@ -529,7 +529,7 @@ worse than useless.
    Only flag premium if it is genuinely BELOW these thresholds.
 
 6. **If the original decision has strong quantitative support** (e.g.,
-   favorable net credit, delta shift in the right direction, IV rank
+   favorable net credit, delta shift in the right direction, IV/HV
    confirming edge), **acknowledge it explicitly** before presenting any
    findings.  Show you understand why the decision was made.
 
@@ -572,7 +572,7 @@ no commentary outside the JSON.
     "counter_arguments": [
         {{{{
             "point": "One-sentence audit finding or confirmation",
-            "data_support": "Specific data: price=$X, delta=0.XX, IV rank=Y%, DTE=N, etc."
+            "data_support": "Specific data: price=$X, delta=0.XX, IV/HV=Y, DTE=N, etc."
         }}}}
     ],
     "net_assessment": "ORIGINAL_HOLDS | RECONSIDER",

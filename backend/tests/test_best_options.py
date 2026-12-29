@@ -221,7 +221,7 @@ class TestPutDeltaSignHandling:
 
 
 class TestIvRankNeverEnforced:
-    def test_iv_rank_min_threshold_is_reported_but_never_gates_or_scores(self):
+    def test_iv_rank_is_neither_reported_nor_gating_nor_scoring(self):
         chain = _chain(puts={_exp_key(20): _bucket(
             _contract(bid=1.20, ask=1.25, iv=0.35, delta=-0.30, oi=2000, strike=90.0)
         )}, underlying_price=100.0)
@@ -230,8 +230,7 @@ class TestIvRankNeverEnforced:
             next_earnings_date=None, ex_dividend_date=None, support_level=None,
             dte_min=0, dte_max=49, now=NOW,
         )
-        assert result["parameters"]["iv_rank_enforced"] is False
-        assert "iv_rank_min" in result["parameters"]["thresholds"]["put"]
+        assert "iv_rank_min" not in result["parameters"]["thresholds"]["put"]
         row = result["puts"]["rows"][0]
         assert set(row["gates"].keys()) == {"tradability", "delta_band", "earnings_span"}
         assert "iv_rank" not in row["components"]

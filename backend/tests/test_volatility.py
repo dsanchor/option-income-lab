@@ -117,6 +117,25 @@ def test_build_volatility_summary_missing_chain():
     assert summary["hv"] is not None
 
 
+def test_recent_jump_is_flagged_only_when_it_is_an_outlier():
+    calm = [100, 101, 100, 101, 100, 101, 100]
+    today = date(2024, 1, 1)
+    jumped = build_volatility_summary({}, 100.0, calm + [112, 113], today=today)
+    assert jumped["recent_jump_pct"] == pytest.approx((112 / 100 - 1) * 100, abs=0.1)
+    assert build_volatility_summary({}, 100.0, calm, today=today)["recent_jump_pct"] is None
+
+
+def test_format_volatility_block_appends_caveats():
+    summary = {
+        "atm_iv": 0.90, "atm_dte": 90, "hv": 0.20,
+        "iv_hv_ratio": 4.5, "richness": "rich", "recent_jump_pct": -9.0,
+    }
+    text = format_volatility_block(summary)
+    assert "-9.0% one-day move" in text
+    assert "is unusual" in text
+    assert "90-day" in text
+
+
 def test_format_volatility_block_empty_when_no_signal():
     assert format_volatility_block(None) == ""
     assert format_volatility_block({"atm_iv": None, "hv": None}) == ""

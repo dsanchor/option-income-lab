@@ -25,8 +25,8 @@ Use CSPs selectively to enter positions at deep discounts.
 - **Rationale**: Higher IV in Rising Stars naturally generates more premium. Require meaningful premium to justify the volatility risk.
 
 ### IV Requirements
-- **IV Rank**: ≥ 40 preferred
-- **WAIT if**: IV Rank < 25 — premium won't compensate for the volatility risk
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum — premium won't compensate for the volatility risk
 - **Rationale**: These stocks have naturally elevated IV. A moderate bar ensures you're selling at favorable volatility.
 
 ### Technical Adjustments — Patience Required

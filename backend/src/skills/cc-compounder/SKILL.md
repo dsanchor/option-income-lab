@@ -25,8 +25,8 @@ Covered calls must balance income against capping a stock that appreciates relia
 - **Rationale**: These stocks grow — the real return includes price appreciation. Accept lower premium to protect upside.
 
 ### IV Requirements
-- **IV Rank**: ≥ 30 preferred (lower bar than default 50)
-- **WAIT if**: IV Rank < 20 AND premium below minimum
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum
 - **Rationale**: Compounders have moderate IV. Rigid IV requirements miss good setups.
 
 ### Technical Adjustments

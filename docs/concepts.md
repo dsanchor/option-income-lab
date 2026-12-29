@@ -247,7 +247,7 @@ The Supervisor is a separate LLM instance that acts as a quality gate, reviewing
 | ROLL_DOWN_AND_OUT | Support bounce, double penalty (lower strike + longer exposure) |
 | ROLL_OUT | Strike viability, theta already captured, event risk |
 | CLOSE | Remaining theta, premium recapture, technical reversal (exception: risk management triggers → WEAK) |
-| SELL | IV rank reality check, earnings proximity, technical headwinds, premium adequacy with benchmarks |
+| SELL | IV/HV reality check, earnings proximity, technical headwinds, premium adequacy with benchmarks |
 | NOT_NOW | Support/resistance alignment, elevated IV, opportunity cost accumulation |
 
 **Ex-dividend awareness (CSP SELL only):** For cash-secured put SELL decisions, the Supervisor includes informational entry-timing awareness when an ex-dividend date falls within the trade window (now → expiration). The note surfaces the ex-div date and typical price drop effect (underlying typically drops by approximately the dividend amount on the ex-date, moving modestly toward the short put strike). This is **non-blocking, informational context only** — it does not raise `challenge_strength` or block the decision by itself, as options already price known dividends via put-call parity. Deep-ITM positions (delta < -0.70) with ex-div within ~10 days receive a brief note on rare early-assignment possibility. Call-side agents are unchanged; their ex-div ITM early-assignment handling remains in place.
@@ -266,7 +266,7 @@ The Alpha Advisor is a separate LLM instance that identifies the **single blocki
 
 **Relaxable parameters:**
 - `premium_below_category_minimum` — Premium below the category skill threshold
-- `iv_below_category_threshold` — IV Rank below category requirement
+- `iv_below_category_threshold` — IV/HV below 0.90 (cheap premium)
 - `delta_outside_category_range` — Delta outside the category's preferred range
 - `technical_borderline` — RSI/momentum slightly outside ideal
 - `dte_below_ideal` — DTE acceptable but shorter than preferred

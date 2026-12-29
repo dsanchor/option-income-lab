@@ -162,7 +162,7 @@ class TestParametersNestedPerSide:
         assert params["thresholds"]["call"]["premium_min_pct"] != params["thresholds"]["put"]["premium_min_pct"]
         for side in ("call", "put"):
             th = params["thresholds"][side]
-            for key in ("delta_lo", "delta_hi", "premium_min_pct", "premium_wait_pct", "iv_rank_min"):
+            for key in ("delta_lo", "delta_hi", "premium_min_pct", "premium_wait_pct"):
                 assert key in th
 
         assert isinstance(params["premium"]["basis"], dict)

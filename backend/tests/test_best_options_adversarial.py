@@ -851,7 +851,7 @@ class TestPayloadContractInvariants:
         assert set(params["thresholds"].keys()) == {"call", "put"}
         for side_key in ("call", "put"):
             assert set(params["thresholds"][side_key].keys()) == {
-                "delta_lo", "delta_hi", "premium_min_pct", "premium_wait_pct", "iv_rank_min",
+                "delta_lo", "delta_hi", "premium_min_pct", "premium_wait_pct",
             }
         assert "delta_lo" not in params["thresholds"]
 
@@ -883,23 +883,7 @@ class TestPayloadContractInvariants:
 # ---------------------------------------------------------------------------
 
 class TestNoLlmOrIvRankEnforcementSurface:
-    def test_iv_rank_is_never_enforced_and_explicitly_labelled_display_only(self):
-        c = _contract(bid=1.5, ask=1.6, delta=0.24, strike=100.0)
-        chain = _chain(calls={_exp_key(20): {"100.0": c}})
-        params = _evaluate(chain, category="aristocrat")["parameters"]
-        assert params["iv_rank_enforced"] is False
-        assert "not enforced" in params["iv_rank_note"].lower()
-        # danny-best-options-copy-removal-design.md item 3: the trailing
-        # "the agent path evaluates it against a model-supplied value..."
-        # clause is architecture/agent-internals commentary and must be
-        # removed from this user-facing note; this is a negative
-        # assertion so the removed clause cannot silently reappear.
-        assert "model-supplied" not in params["iv_rank_note"].lower()
-
     def test_a_high_scoring_row_is_never_penalized_for_missing_iv_rank_data(self):
-        # aristocrat category has iv_rank_min=None (never applicable);
-        # other categories carry a non-null iv_rank_min purely for display
-        # -- neither ever gates or scores a row in THIS module.
         c = _contract(bid=1.5, ask=1.6, delta=0.30, strike=100.0)  # high_yield CC band is [0.25, 0.35]
         chain = _chain(calls={_exp_key(20): {"100.0": c}})
         row = _evaluate(chain, category="high_yield")["calls"]["rows"][0]

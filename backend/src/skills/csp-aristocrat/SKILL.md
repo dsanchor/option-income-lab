@@ -25,10 +25,9 @@ The quality floor is very high, so you can be more aggressive on entry.
 - **Rationale**: Aristocrats have low IV → low premiums. But the quality of the stock makes even modest premium worthwhile. Total return = premium + future dividend stream.
 
 ### IV Requirements
-- **IV Rank**: No minimum requirement
-- **IV Percentile**: No minimum requirement
+- **IV/HV**: No minimum requirement, informational only
 - **WAIT only if**: premium below the reduced WAIT threshold AND no technical oversold signal
-- **Rationale**: Low IV is structural for Aristocrats. Requiring IV Rank ≥ 50 would eliminate nearly all opportunities.
+- **Rationale**: Low IV is structural for Aristocrats. Requiring rich IV would eliminate nearly all opportunities.
 
 ### Technical Adjustments — Oversold is Opportunity
 - **RSI < 40**: Good opportunity (relaxed from default RSI < 30)

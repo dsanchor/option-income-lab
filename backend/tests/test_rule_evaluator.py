@@ -33,7 +33,7 @@ import copy
 import importlib
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -579,16 +579,13 @@ class TestDeterminism:
 
 class TestCategoryThresholds:
     def test_cc_category_thresholds_aristocrat(self):
-        """CC Aristocrat: delta 0.20-0.30, premium >= 0.5%, no IV rank minimum."""
-        activity = _base_covered_call_activity(delta=0.25, premium_pct=0.6, iv_rank=5)
+        """CC Aristocrat: delta 0.20-0.30, premium >= 0.5%."""
+        activity = _base_covered_call_activity(delta=0.25, premium_pct=0.6)
         evaluation = build_rule_evaluation("covered_call", activity, category="aristocrat")
         delta_rule = _find_rule(evaluation, "cc_delta_range")
         premium_rule = _find_rule(evaluation, "cc_premium_floor")
-        iv_rule = _find_rule(evaluation, "cc_iv_rank")
         assert delta_rule["status"] == "pass"
         assert premium_rule["status"] == "pass"
-        # No IV minimum for Aristocrat -> low IV rank must not be penalized.
-        assert iv_rule["status"] in {"informational", "pass"}
 
         # Out-of-range delta (above 0.30) must fail against Aristocrat thresholds.
         bad_activity = _base_covered_call_activity(delta=0.45, premium_pct=0.6)
@@ -603,7 +600,7 @@ class TestCategoryThresholds:
         assert _find_rule(low_premium_eval, "cc_premium_floor")["status"] in {"fail", "warning"}
 
     def test_cc_category_thresholds_rising_star(self):
-        """CC Rising Star: delta 0.10-0.20, premium >= 0.8%, IV rank >= 40."""
+        """CC Rising Star: delta 0.10-0.20, premium >= 0.8%."""
         good_activity = _base_covered_call_activity(delta=0.15, premium_pct=0.9, iv_rank=45)
         evaluation = build_rule_evaluation("covered_call", good_activity, category="rising_star")
         assert _find_rule(evaluation, "cc_delta_range")["status"] == "pass"
@@ -622,14 +619,8 @@ class TestCategoryThresholds:
         )
         assert _find_rule(low_premium_eval, "cc_premium_floor")["status"] in {"fail", "warning"}
 
-        # IV rank below 40 should not be a silent pass for Rising Star.
-        low_iv_activity = _base_covered_call_activity(delta=0.15, premium_pct=0.9, iv_rank=20)
-        low_iv_eval = build_rule_evaluation("covered_call", low_iv_activity, category="rising_star")
-        iv_rule = _find_rule(low_iv_eval, "cc_iv_rank")
-        assert iv_rule["status"] in {"warning", "fail"}
-
     def test_csp_category_thresholds_balanced(self):
-        """CSP Balanced: delta 0.20-0.30 (abs), premium >= 1.2%, IV rank >= 35."""
+        """CSP Balanced: delta 0.20-0.30 (abs), premium >= 1.2%."""
         activity = _base_csp_activity(delta=-0.25, premium_pct=1.5, iv_rank=40)
         evaluation = build_rule_evaluation("cash_secured_put", activity, category="balanced")
         assert _find_rule(evaluation, "csp_delta_range")["status"] == "pass"
@@ -676,44 +667,65 @@ class TestCategoryThresholds:
         cc = thresholds.get("covered_call", {})
         assert cc["aristocrat"]["delta_range"] == (0.20, 0.30)
         assert cc["aristocrat"]["premium_min_pct"] == pytest.approx(0.5)
-        assert cc["aristocrat"].get("iv_rank_min") is None
 
         assert cc["compounder"]["delta_range"] == (0.15, 0.25)
         assert cc["compounder"]["premium_min_pct"] == pytest.approx(0.6)
-        assert cc["compounder"]["iv_rank_min"] == 30
 
         assert cc["balanced"]["delta_range"] == (0.20, 0.30)
         assert cc["balanced"]["premium_min_pct"] == pytest.approx(0.8)
-        assert cc["balanced"]["iv_rank_min"] == 35
 
         assert cc["high_yield"]["delta_range"] == (0.25, 0.35)
         assert cc["high_yield"]["premium_min_pct"] == pytest.approx(0.8)
-        assert cc["high_yield"]["iv_rank_min"] == 30
 
         assert cc["rising_star"]["delta_range"] == (0.10, 0.20)
         assert cc["rising_star"]["premium_min_pct"] == pytest.approx(0.8)
-        assert cc["rising_star"]["iv_rank_min"] == 40
 
         csp = thresholds.get("cash_secured_put", {})
         assert csp["aristocrat"]["delta_range"] == (0.25, 0.35)
         assert csp["aristocrat"]["premium_min_pct"] == pytest.approx(0.8)
-        assert csp["aristocrat"].get("iv_rank_min") is None
 
         assert csp["compounder"]["delta_range"] == (0.20, 0.30)
         assert csp["compounder"]["premium_min_pct"] == pytest.approx(1.0)
-        assert csp["compounder"]["iv_rank_min"] == 30
 
         assert csp["balanced"]["delta_range"] == (0.20, 0.30)
         assert csp["balanced"]["premium_min_pct"] == pytest.approx(1.2)
-        assert csp["balanced"]["iv_rank_min"] == 35
 
         assert csp["high_yield"]["delta_range"] == (0.25, 0.35)
         assert csp["high_yield"]["premium_min_pct"] == pytest.approx(1.0)
-        assert csp["high_yield"]["iv_rank_min"] == 25
 
         assert csp["rising_star"]["delta_range"] == (0.15, 0.25)
         assert csp["rising_star"]["premium_min_pct"] == pytest.approx(1.2)
-        assert csp["rising_star"]["iv_rank_min"] == 40
+
+
+class TestIvHvRule:
+    def _rule(self, category="balanced", volatility=None, next_earnings_date=None):
+        evaluation = build_rule_evaluation(
+            "covered_call", _base_covered_call_activity(), category=category,
+            volatility=volatility, next_earnings_date=next_earnings_date,
+        )
+        return _find_rule(evaluation, "cc_iv_hv")
+
+    @staticmethod
+    def _summary(ratio):
+        return {"atm_iv": 0.2 * ratio, "hv": 0.2, "iv_hv_ratio": ratio, "atm_dte": 30}
+
+    def test_cheap_iv_warns_without_blocking_except_for_aristocrats(self):
+        cheap = self._summary(0.8)
+        rule = self._rule(volatility=cheap)
+        assert rule["status"] == "warning"
+        assert rule["blocking"] is False
+        assert self._rule("aristocrat", volatility=cheap)["status"] == "informational"
+        assert self._rule(volatility=self._summary(0.9))["status"] == "informational"
+
+    def test_missing_ratio_is_unknown(self):
+        assert self._rule(volatility=None)["status"] == "unknown"
+
+    def test_earnings_before_iv_expiry_adds_a_caveat(self):
+        summary = self._summary(1.4)
+        soon = (date.today() + timedelta(days=10)).isoformat()
+        later = (date.today() + timedelta(days=60)).isoformat()
+        assert "earnings in" in self._rule(volatility=summary, next_earnings_date=soon)["observed"]
+        assert "caution" not in self._rule(volatility=summary, next_earnings_date=later)["observed"]
 
 
 # ---------------------------------------------------------------------------

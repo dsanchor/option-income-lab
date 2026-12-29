@@ -84,8 +84,8 @@ def category_label(category_key: str) -> str:
 
 
 def thresholds_for(strategy: str, category: Optional[str]) -> Dict[str, Any]:
-    """Return the `{delta_lo, delta_hi, premium_min_pct, premium_wait_pct,
-    iv_rank_min}` threshold dict for `strategy` (`"covered_call"` or
+    """Return the `{delta_lo, delta_hi, premium_min_pct,
+    premium_wait_pct}` threshold dict for `strategy` (`"covered_call"` or
     `"cash_secured_put"`) and `category` (any raw form; normalised here),
     verbatim from `rule_evaluator.CATEGORY_THRESHOLDS_CC`/`_CSP` — never
     redefined in this module.

@@ -51,10 +51,8 @@ account of both readings.
 Every quote/Greek read goes through the `options_chain_view` accessors
 (`contract_view` / `is_candidate_eligible`) -- never a direct
 `contract.get("bid"/"ask"/"delta"/...)` (Danny's acceptance gate #2).
-`iv_rank` is never read or enforced anywhere in this module: it is not
-observable from yfinance (see `src/volatility.py`'s module docstring) and
-the category `iv_rank_min` threshold is reported to the caller for display
-only (design F3).
+No volatility-rank threshold is read or enforced here: IV Rank is not
+observable from yfinance (see `src/volatility.py`'s module docstring).
 """
 
 from __future__ import annotations
@@ -788,11 +786,6 @@ def evaluate_best_options(
             "call": f"backend/src/skills/cc-{cat_key_dash}/SKILL.md",
             "put": f"backend/src/skills/csp-{cat_key_dash}/SKILL.md",
         },
-        "iv_rank_enforced": False,
-        "iv_rank_note": (
-            "IV Rank is not observable from yfinance (see backend/src/volatility.py). "
-            "It is NOT enforced here."
-        ),
         "dte": {
             "min": lo_dte, "max": hi_dte, "source": dte_source,
             "system_cap": SYSTEM_DTE_CAP, "timezone": "America/New_York",

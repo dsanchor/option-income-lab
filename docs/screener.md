@@ -271,20 +271,28 @@ Sell-side agents (Covered Call and Cash-Secured Put) apply **category-specific p
 | Category | Delta Range | Min Premium (30-45 DTE) | IV Requirement | Key Behavior |
 |---|---|---|---|---|
 | **Aristocrat** | 0.20–0.30 | ≥ 0.5% | None (low IV is structural) | Total return = premium + dividend; uptrend is normal |
-| **Compounder** | 0.15–0.25 | ≥ 0.6% | IV Rank ≥ 30 | Protect growth upside; WAIT on strong momentum |
-| **Rising Star** | 0.10–0.20 | ≥ 0.8% | IV Rank ≥ 40 | Very selective; WAIT during breakouts |
-| **High Yield** | 0.25–0.35 | ≥ 0.8% | IV Rank ≥ 30 | Aggressive income; critical ex-div awareness |
-| **Balanced** | 0.20–0.30 | ≥ 0.8% | IV Rank ≥ 35 | Standard defaults |
+| **Compounder** | 0.15–0.25 | ≥ 0.6% | IV/HV ≥ 0.90 | Protect growth upside; WAIT on strong momentum |
+| **Rising Star** | 0.10–0.20 | ≥ 0.8% | IV/HV ≥ 0.90 | Very selective; WAIT during breakouts |
+| **High Yield** | 0.25–0.35 | ≥ 0.8% | IV/HV ≥ 0.90 | Aggressive income; critical ex-div awareness |
+| **Balanced** | 0.20–0.30 | ≥ 0.8% | IV/HV ≥ 0.90 | Standard defaults |
 
 **Cash-Secured Put skills** (`backend/src/skills/csp-{category}/`):
 
 | Category | Delta Range | Min Premium (30-45 DTE) | IV Requirement | Key Behavior |
 |---|---|---|---|---|
 | **Aristocrat** | -0.25 to -0.35 | ≥ 0.8% | None (low IV is structural) | Assignment = owning a top-tier stock at discount |
-| **Compounder** | -0.20 to -0.30 | ≥ 1.0% | IV Rank ≥ 30 | Buy-the-dip entries; pullbacks in uptrend |
-| **Rising Star** | -0.15 to -0.25 | ≥ 1.2% | IV Rank ≥ 40 | Conservative; only at strong support + oversold |
-| **High Yield** | -0.25 to -0.35 | ≥ 1.0% | IV Rank ≥ 25 | Extra fundamental scrutiny (payout, debt) |
-| **Balanced** | -0.20 to -0.30 | ≥ 1.2% | IV Rank ≥ 35 | Standard defaults |
+| **Compounder** | -0.20 to -0.30 | ≥ 1.0% | IV/HV ≥ 0.90 | Buy-the-dip entries; pullbacks in uptrend |
+| **Rising Star** | -0.15 to -0.25 | ≥ 1.2% | IV/HV ≥ 0.90 | Conservative; only at strong support + oversold |
+| **High Yield** | -0.25 to -0.35 | ≥ 1.0% | IV/HV ≥ 0.90 | Extra fundamental scrutiny (payout, debt) |
+| **Balanced** | -0.20 to -0.30 | ≥ 1.2% | IV/HV ≥ 0.90 | Standard defaults |
+
+**IV/HV** compares at-the-money implied volatility with the stock's recent
+realized volatility, and is computed by code: 1.20 or higher is rich, 0.90 to
+1.20 is fair, and below 0.90 is cheap (a warning, never a hard block). It is
+informational only for Aristocrats. Income Lab doesn't use IV Rank because it
+has no implied volatility history. The rule adds a caveat when earnings fall
+within the at-the-money expiry, after a large one-day move, when the ratio is
+unusually high or low, or when the expiry used is far from 30 days.
 
 ### How It Works
 

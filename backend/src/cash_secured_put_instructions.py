@@ -100,7 +100,7 @@ The agent synthesizes all gathered data into a comprehensive analysis:
      - Compare IV across strikes and expirations
      - **Put/Call IV Skew**: Compare put IV vs call IV at similar distances from current price
        - Elevated put skew = fear premium = excellent for put sellers
-   - **IV Rank proxy**: Compare current ATM IV% to the range observed across available strikes and expirations
+   - **Premium richness**: Use the IV/HV ratio and any CAVEAT lines from the VOLATILITY context. Never estimate or report an IV Rank or IV Percentile
    - **If options chain IV is limited** (fallback):
      - Use pivot point spread (S3-R3 range relative to current price) as volatility proxy
      - Wider spread = higher implied volatility
@@ -137,7 +137,7 @@ The agent synthesizes all gathered data into a comprehensive analysis:
 
 - **Limitations:**
   - **No detailed fundamentals** — P/E, EPS, revenue, market cap, beta, company description, sector/industry are NOT directly available. The Investment Worthiness Gate uses analyst consensus, earnings history, and technical support levels instead.
-  - **No explicit IV Rank/Percentile** — Must use current IV% from the options chain
+  - **No IV Rank/Percentile** — Judge premium with the supplied IV/HV ratio
   - **No balance sheet** — Cannot directly assess debt-to-equity ratio, total debt, book value
   - **No income statement/cash flow details** — Cannot assess margin trends, cash flow generation, or interest expense
   - **No dividend history** — Only current dividend info if shown
@@ -194,7 +194,7 @@ The agent synthesizes all gathered data into a comprehensive analysis:
 - **IV Assessment**: Use current IV% from the options chain as the primary volatility measure
   - Higher IV = better premiums for put sellers
   - Compare IV across strikes and expirations to assess relative richness
-  - Note: IV Rank/Percentile thresholds are defined per category in the category-params skill — do NOT apply a universal IV minimum here
+  - Note: IV/HV guidance is defined per category in the category-params skill — do NOT apply a universal IV minimum here
 - **Put/Call IV Skew**: 
   - Puts typically have higher IV than calls (volatility skew)
   - Elevated put skew = fear premium = good for put sellers
@@ -477,7 +477,6 @@ Load **risk-flags** for the canonical SELL/WAIT taxonomy and export only the fla
   "expiration": "YYYY-MM-DD",
   "dte": 32,
   "iv": 42.0,
-  "iv_rank": 68,
   "delta": -0.28,
   "premium": 9.45,
   "premium_pct": 2.1,
@@ -540,7 +539,6 @@ Strong SELL activity (all criteria met, no risk flags):
   "expiration": "2024-02-16",
   "dte": 32,
   "iv": 42.0,
-  "iv_rank": 68,
   "delta": -0.28,
   "premium": 9.45,
   "premium_pct": 2.1,
@@ -582,7 +580,6 @@ Quality setup SELL:
   "expiration": "2024-02-16",
   "dte": 32,
   "iv": 26.0,
-  "iv_rank": 55,
   "delta": -0.28,
   "premium": 6.48,
   "premium_pct": 1.8,
@@ -624,7 +621,6 @@ WAIT for fundamentals:
   "expiration": null,
   "dte": null,
   "iv": 65.0,
-  "iv_rank": 80,
   "delta": null,
   "premium": null,
   "premium_pct": null,
@@ -666,7 +662,6 @@ WAIT for earnings (imminent — <7 days, cannot expire before):
   "expiration": null,
   "dte": null,
   "iv": 55.0,
-  "iv_rank": 72,
   "delta": null,
   "premium": null,
   "premium_pct": null,
@@ -708,7 +703,6 @@ WAIT for support clarity:
   "expiration": null,
   "dte": null,
   "iv": 48.0,
-  "iv_rank": 58,
   "delta": null,
   "premium": null,
   "premium_pct": null,
@@ -759,7 +753,7 @@ A **CLEAR SELL ALERT** should be flagged (for the sell alert log) when ALL of th
    - Support holding with decreasing selling pressure
 
 4. **Volatility Opportunity**:
-   - IV Rank ≥ 70 (top 30% of annual range)
+   - IV/HV ≥ 1.20 (rich premium) with no CAVEAT in the volatility context
    - Delta between -0.25 and -0.30 (sweet spot)
    - Put IV significantly elevated vs. historical norms
 
@@ -779,7 +773,7 @@ When all criteria are met, add this additional JSON block AFTER the standard act
 ```
 Also append this flag line after the SUMMARY for easy detection:
 ```
-🔔 CLEAR SELL ALERT: Exceptional setup with [key differentiator, e.g., "IV rank 76, premium 2.8%, strong support at $145, post-earnings opportunity"]
+🔔 CLEAR SELL ALERT: Exceptional setup with [key differentiator, e.g., "IV/HV 1.35, premium 2.8%, strong support at $145, post-earnings opportunity"]
 ```
 
 ## RISK MANAGEMENT CONSIDERATIONS

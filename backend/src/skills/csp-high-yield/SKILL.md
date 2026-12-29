@@ -25,8 +25,8 @@ But high yield can signal distress — fundamental quality check is critical.
 - **Rationale**: High Yield stocks have moderate-to-good IV. Reasonable premium thresholds keep opportunities flowing.
 
 ### IV Requirements
-- **IV Rank**: ≥ 25 preferred (reduced from default 50)
-- **WAIT if**: IV Rank < 15 AND premium below minimum
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum
 - **Rationale**: These stocks often have moderate IV. Lower bar ensures consistent put selling.
 
 ### Technical Adjustments

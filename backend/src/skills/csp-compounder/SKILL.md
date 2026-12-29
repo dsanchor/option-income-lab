@@ -25,8 +25,8 @@ Puts should target pullback entries in uptrending stocks.
 - **Rationale**: Compounders have moderate IV — premiums are decent but not high. Slightly relaxed thresholds keep opportunities available.
 
 ### IV Requirements
-- **IV Rank**: ≥ 30 preferred (reduced from default 50)
-- **WAIT if**: IV Rank < 20 AND premium below minimum
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum
 - **Rationale**: Moderate IV is normal for quality compounders. Lower bar ensures opportunities on pullbacks.
 
 ### Technical Adjustments — Buy the Dip

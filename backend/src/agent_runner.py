@@ -845,12 +845,11 @@ class AgentRunner:
                 strike = json_data.get("strike", "?")
                 exp = json_data.get("expiration", "?")
                 iv = json_data.get("iv", "?")
-                iv_rank = json_data.get("iv_rank", "?")
                 premium = json_data.get("premium", "?")
                 premium_pct = json_data.get("premium_pct", "?")
                 summary = (
                     f"SUMMARY: {ticker} | SELL {agent_type} | "
-                    f"Strike ${strike} exp {exp} | IV {iv}% (Rank {iv_rank}) | "
+                    f"Strike ${strike} exp {exp} | IV {iv}% | "
                     f"Premium ${premium} ({premium_pct}%)"
                 )
             if activity in ("BUY", "STRONG_BUY", "ACCUMULATE"):
@@ -864,11 +863,10 @@ class AgentRunner:
                 )
             else:
                 iv = json_data.get("iv", "?")
-                iv_rank = json_data.get("iv_rank", "?")
                 reason_short = (json_data.get("reason") or "")[:80]
                 waiting = json_data.get("waiting_for") or ""
                 summary = (
-                    f"SUMMARY: {ticker} | {activity} | IV {iv}% (Rank {iv_rank}) "
+                    f"SUMMARY: {ticker} | {activity} | IV {iv}% "
                     f"{reason_short} | Waiting for: {waiting}"
                 )
             return summary, json_data
@@ -1327,25 +1325,31 @@ class AgentRunner:
         enrichment_block = self._build_enrichment_block(symbol, cosmos)
         if enrichment_block:
             sections.append(f"\n--- ENRICHMENT ({symbol}) ---\n{enrichment_block}\n")
-        volatility_block = self._volatility_text(data)
+        volatility_block = self._volatility_text(data, cosmos.get_next_earnings_date(symbol))
         if volatility_block:
             sections.append(f"\n--- VOLATILITY ({symbol}) ---\n{volatility_block}\n")
         return "".join(sections)
 
     @staticmethod
-    def _volatility_text(data: dict) -> str:
-        """Format the JSON volatility summary from fetch_all into a prompt block."""
+    def _volatility_summary(data: dict) -> dict:
+        """Parse the JSON volatility summary from fetch_all."""
         raw = (data or {}).get("volatility", "")
         if not raw:
-            return ""
+            return {}
         try:
             summary = json.loads(raw) if isinstance(raw, str) else raw
         except (ValueError, TypeError):
-            return ""
+            return {}
+        return summary if isinstance(summary, dict) else {}
+
+    @staticmethod
+    def _volatility_text(data: dict, next_earnings_date: Optional[str] = None) -> str:
+        """Format the volatility summary from fetch_all into a prompt block."""
+        summary = AgentRunner._volatility_summary(data)
         if not summary:
             return ""
         try:
-            return format_volatility_block(summary)
+            return format_volatility_block(summary, next_earnings_date)
         except Exception:
             return ""
 
@@ -2070,7 +2074,10 @@ Provide your alpha advisor analysis in the JSON format specified above."""
             # options by design).
             _enrichment_block = self._build_enrichment_block(symbol, cosmos)
             _is_options_agent = agent_type != "buy_tracker"
-            _volatility_block = self._volatility_text(data) if _is_options_agent else ""
+            _next_earnings = cosmos.get_next_earnings_date(symbol) if _is_options_agent else None
+            _volatility_block = (
+                self._volatility_text(data, _next_earnings) if _is_options_agent else ""
+            )
             _enrichment_section = f"\n--- ENRICHMENT ({symbol}) ---\n{_enrichment_block}\n" if _enrichment_block else ""
             _volatility_section = f"\n--- VOLATILITY ({symbol}) ---\n{_volatility_block}\n" if _volatility_block else ""
 
@@ -2236,6 +2243,8 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
                 activity_payload,
                 category=symbol_category,
                 enrichment_data=buy_tracker_evidence,
+                volatility=self._volatility_summary(data),
+                next_earnings_date=_next_earnings,
             )
 
             # Join key for the trace layer (Supervisor/Alpha tracing
@@ -3934,7 +3943,9 @@ Output your activity in the required JSON format. Use the timestamp above in you
                     symbol,
                     option_type=option_type,
                 )
-                volatility_block = self._volatility_text(_vdata)
+                volatility_block = self._volatility_text(
+                    _vdata, cosmos.get_next_earnings_date(symbol),
+                )
             except Exception as exc:
                 logger.warning("Plan monitor options chain fetch failed for %s: %s", symbol, exc)
                 options_chain_text = json.dumps({"error": str(exc)})
@@ -4670,7 +4681,7 @@ All market data has been pre-fetched above. Please analyze this data and generat
                 - next_earnings_date: str | None
                 - ex_dividend_date: str | None
                 - atm_iv: float | None
-                - iv_rank: float | None
+                - volatility: dict | None (IV/HV summary)
                 - market_data_text: str (formatted for agent consumption)
             cosmos: CosmosDBService instance
             context_provider: ContextProvider for activity history
@@ -4896,6 +4907,8 @@ Use the timestamp above in your JSON output; do NOT generate your own."""
                 phase="contract_validation",
                 category=category,
                 enrichment_data=evidence_snapshot.get("enrichment_data"),
+                volatility=evidence_snapshot.get("volatility"),
+                next_earnings_date=evidence_snapshot.get("next_earnings_date"),
             )
             result["rule_evaluation"] = rule_eval
 

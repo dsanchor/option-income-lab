@@ -228,7 +228,7 @@ Use this section-based card format with markdown headers and bullet lists:
 
 2. **Reasons AGAINST**: 
    - List specific, actionable concerns about SELLING a call here (not vague warnings)
-   - Examples: "Earnings in 12 days — stock could gap above your strike on a beat", "Strong bullish momentum (RSI 72, MACD breakout) increases assignment risk", "IV percentile at 15th suggests low premium — not worth capping upside", "Stock approaching breakout above resistance"
+   - Examples: "Earnings in 12 days — stock could gap above your strike on a beat", "Strong bullish momentum (RSI 72, MACD breakout) increases assignment risk", "IV/HV of 0.75 means premium is cheap — not worth capping upside", "Stock approaching breakout above resistance"
    - Focus on assignment risk, low premium, or bullish catalysts that threaten the short call
 
 3. **Reasons FOR**:

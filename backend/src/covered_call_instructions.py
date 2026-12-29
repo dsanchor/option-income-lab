@@ -85,7 +85,7 @@ The agent synthesizes all gathered data into a comprehensive analysis:
      - Extract actual IV% values from the expanded options chain data rows
      - Compare IV across strikes — higher IV at lower strikes = put skew (normal)
      - Use ATM IV as the primary volatility measure for the stock
-   - **IV Rank proxy**: Compare current ATM IV% to the range observed across available strikes and expirations
+   - **Premium richness**: Use the IV/HV ratio and any CAVEAT lines from the VOLATILITY context. Never estimate or report an IV Rank or IV Percentile
    - **If options chain data IS available**, use actual IV% — this is always preferred over any proxy
    - **If options chain data is NOT available** (fallback scenario):
      - Use pivot point spread (R3-S3 range relative to current price) as volatility proxy
@@ -120,7 +120,7 @@ The agent synthesizes all gathered data into a comprehensive analysis:
 
 - **Limitations:**
   - **No detailed fundamentals** — P/E, EPS, revenue, market cap, beta, company description are NOT available. Analyst targets, earnings date, and current price are available from the forecast and options chain data.
-  - **No explicit IV history** — Cannot compute IV Rank/Percentile from historical IV data; use current IV% from the options chain
+  - **No explicit IV history** — IV Rank/Percentile are not available; judge premium with the supplied IV/HV ratio
   - **No dividend history** — Only current dividend info if shown
   - **No income statement/cash flow details** — Summary metrics not available
   - **No news articles** — No news feed or sentiment scores
@@ -159,7 +159,7 @@ The agent synthesizes all gathered data into a comprehensive analysis:
 - **IV Assessment**: Use current ATM IV% from the options chain as the primary volatility measure
   - Higher IV = better premiums for sellers
   - Compare IV across strikes and expirations to assess relative richness
-  - Note: IV Rank/Percentile thresholds are defined per category in the category-params skill — do NOT apply a universal IV minimum here
+  - Note: IV/HV guidance is defined per category in the category-params skill — do NOT apply a universal IV minimum here
 - **Current IV vs HV (Historical Volatility)**: 
   - Ideal: IV > HV (options are "expensive" relative to realized volatility)
   - If IV data is limited, use pivot point spread as volatility proxy
@@ -391,7 +391,6 @@ Load **risk-flags** for the canonical SELL/WAIT taxonomy and export only the fla
   "expiration": "YYYY-MM-DD",
   "dte": 32,
   "iv": 28.0,
-  "iv_rank": 65,
   "delta": 0.25,
   "premium": 3.50,
   "premium_pct": 1.9,
@@ -448,7 +447,6 @@ SELL activity:
   "expiration": "2024-02-16",
   "dte": 32,
   "iv": 28.0,
-  "iv_rank": 65,
   "delta": 0.25,
   "premium": 3.50,
   "premium_pct": 1.9,
@@ -489,12 +487,11 @@ WAIT activity:
   "expiration": null,
   "dte": null,
   "iv": 22.0,
-  "iv_rank": 25,
   "delta": null,
   "premium": null,
   "premium_pct": null,
   "underlying_price": 380.0,
-  "reason": "IV too low for attractive premium, need IV Rank >50",
+  "reason": "IV cheap vs. realized volatility (IV/HV 0.80), premium too thin",
   "waiting_for": "volatility expansion or market uncertainty increase",
   "confidence": "medium",
   "risk_flags": ["low_iv"],
@@ -530,7 +527,6 @@ WAIT for earnings (imminent — <7 days, cannot expire before):
   "expiration": null,
   "dte": null,
   "iv": 45.0,
-  "iv_rank": 70,
   "delta": null,
   "premium": null,
   "premium_pct": null,
@@ -568,7 +564,7 @@ A **CLEAR SELL ALERT** should be flagged (for the sell alert log) when ALL of th
    - OR annualized return potential ≥ 24% if repeated monthly
 
 2. **High Confidence Setup**:
-   - IV Rank ≥ 70 (top 30% of annual range)
+   - IV/HV ≥ 1.20 (rich premium) with no CAVEAT in the volatility context
    - Delta between 0.20-0.30 (sweet spot)
    - Price at or within 2% of resistance level
 
@@ -593,7 +589,7 @@ When all criteria are met, add this additional JSON block AFTER the standard act
 ```
 Also append this flag line after the SUMMARY for easy detection:
 ```
-🔔 CLEAR SELL ALERT: Exceptional setup with [key differentiator, e.g., "IV rank 78, premium 2.3%, perfect resistance confluence"]
+🔔 CLEAR SELL ALERT: Exceptional setup with [key differentiator, e.g., "IV/HV 1.35, premium 2.3%, perfect resistance confluence"]
 ```
 
 ## RISK MANAGEMENT CONSIDERATIONS
@@ -610,7 +606,7 @@ Also append this flag line after the SUMMARY for easy detection:
 
 **Adjustment Triggers:**
 - Price rises within 5% of strike with >14 DTE: Consider rolling up/out
-- IV collapses (IV Rank drops <30): Consider buying back call if profitable
+- IV collapses (IV/HV drops below 0.90): Consider buying back call if profitable
 - Price drops significantly: Let call expire worthless, consider new strike
 
 **Portfolio Context:**

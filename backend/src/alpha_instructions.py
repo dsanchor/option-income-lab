@@ -350,7 +350,7 @@ which criterion was not met:
 | Primary agent says | Relaxed parameter |
 |----|-----|
 | Premium too low / insufficient premium | `premium_below_category_minimum` |
-| IV too low / IV Rank below threshold | `iv_below_category_threshold` |
+| IV too low / IV/HV below 0.90 | `iv_below_category_threshold` |
 | Delta outside range / no strike in range | `delta_outside_category_range` |
 | Technicals borderline / momentum concern | `technical_borderline` |
 | DTE too short / no ideal expiration | `dte_below_ideal` |

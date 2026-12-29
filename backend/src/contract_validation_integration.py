@@ -665,9 +665,6 @@ async def _build_evaluated_snapshot(
 
     atm_iv_value = _atm_iv(calls_bucket, puts_bucket, underlying_price, now, today_et)
 
-    # Calculate IV rank (placeholder - not enforced per best_options.py line 54-56)
-    iv_rank_value = None  # Not calculated/enforced
-
     # Build full market data text with all pages if full_data available
     if full_data and agent_runner_ref:
         # Extract exchange for market data block
@@ -678,7 +675,7 @@ async def _build_evaluated_snapshot(
 
         # Enrichment + volatility (identical to normal Following agents)
         enrichment_block = agent_runner_ref._build_enrichment_block(symbol, cosmos)
-        volatility_block = agent_runner_ref._volatility_text(full_data)
+        volatility_block = agent_runner_ref._volatility_text(full_data, next_earnings)
 
         enrichment_section = f"\n--- ENRICHMENT ({symbol}) ---\n{enrichment_block}\n" if enrichment_block else ""
         volatility_section = f"\n--- VOLATILITY ({symbol}) ---\n{volatility_block}\n" if volatility_block else ""
@@ -730,7 +727,10 @@ async def _build_evaluated_snapshot(
         "next_earnings_date": next_earnings,
         "ex_dividend_date": ex_dividend,
         "atm_iv": atm_iv_value,
-        "iv_rank": iv_rank_value,
+        "volatility": (
+            agent_runner_ref._volatility_summary(full_data)
+            if full_data and agent_runner_ref else None
+        ),
         "calendar_provenance": {
             "next_earnings": {"date": next_earnings, "source": earnings_source},
             "ex_dividend": {"date": ex_dividend, "source": exdiv_source},

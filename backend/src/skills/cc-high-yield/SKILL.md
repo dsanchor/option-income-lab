@@ -25,8 +25,8 @@ Covered calls are an excellent fit — maximize total income (dividend + premium
 - **Rationale**: These stocks often have decent IV. Target meaningful premium to stack with the dividend.
 
 ### IV Requirements
-- **IV Rank**: ≥ 30 preferred
-- **WAIT if**: IV Rank < 15 AND premium below minimum
+- **IV/HV**: ≥ 0.90 preferred (≥ 1.20 is rich premium)
+- **WAIT if**: IV/HV < 0.90 AND premium below minimum
 - **Rationale**: High Yield stocks often have moderate IV. Lower bar ensures consistent coverage.
 
 ### Technical Adjustments
