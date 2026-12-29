@@ -11814,12 +11814,10 @@ async def symbol_chat_api(request: Request, symbol: str):
     model = config_obj.model_for('symbol_chat')
 
     try:
-        from src.llm import create_async_chat_client
+        from src.llm import create_async_chat_client, temperature_options
         from src.agent_runner import run_contextual_chat
 
-        options = {}
-        if "luna" not in model.lower():
-            options["temperature"] = 0.7
+        options = temperature_options(model, 0.7)
         reply = await run_contextual_chat(
             client=create_async_chat_client(
                 model, _function_llm_config(config_obj, "symbol_chat")

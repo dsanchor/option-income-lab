@@ -107,7 +107,7 @@ Each report covers:
 ### How It Works
 
 1. User clicks "Generate Report" on the symbol detail page
-2. The Report Agent uses the same `AgentRunner → Agent → OpenAIChatCompletionClient` pattern as other agents
+2. The Report Agent uses the same `AgentRunner → Agent → chat client` pattern as other agents
 3. Market data is loaded via the [Data Cache](#data-cache) for fast context assembly
 4. The LLM generates a structured report from the system prompt (`backend/src/tv_report_instructions.py`)
 5. The report is stored in CosmosDB as a `doc_type="report"` document and displayed on a dedicated page (`/symbols/{symbol}/report`)

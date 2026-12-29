@@ -19,10 +19,9 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 warnings.filterwarnings("ignore", message=r".*experimental.*")
 
 from agent_framework import Agent, MCPStreamableHTTPTool, SkillsProvider
-from agent_framework.openai import OpenAIChatCompletionClient
 
 from .cosmos_db import CosmosDBService, is_watchlist_paused
-from .llm import LlmConfig, create_async_chat_client
+from .llm import LlmConfig, create_async_chat_client, temperature_options
 from .chat_mcp_instructions import CHAT_MCP_INSTRUCTIONS, OIL_CHAT_TOOLS
 from .context import ContextProvider
 from .options_chain_filters import (
@@ -297,7 +296,7 @@ class AgentRunner:
         self,
         model: str = None,
         function_id: str | None = None,
-    ) -> OpenAIChatCompletionClient:
+    ):
         """Return a cached chat client for the given model and provider.
 
         Model resolution (first match wins):
@@ -323,7 +322,7 @@ class AgentRunner:
         )
         if cache_key not in self._clients:
             logger.info(
-                "Creating OpenAIChatCompletionClient provider=%s model=%s function_id=%s",
+                "Creating chat client provider=%s model=%s function_id=%s",
                 llm.provider, deployment, function_id or "default",
             )
             self._clients[cache_key] = create_async_chat_client(
@@ -4408,9 +4407,7 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
             model=None,
             function_id="forecast_report_chat",
         )
-        options = {}
-        if "luna" not in deployment.lower():
-            options["temperature"] = prompt.temperature
+        options = temperature_options(deployment, prompt.temperature)
         client = self._get_client(model=None, function_id="forecast_report_chat")
         if prompt.mode == "follow_up":
             reply = await run_contextual_chat(
@@ -4445,9 +4442,10 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
             instructions=prompt.instructions,
         )
         deployment = self._resolve_model_deployment(model=None, function_id=FUNCTION_ID)
-        options = {"max_tokens": prompt.max_completion_tokens}
-        if "luna" not in deployment.lower():
-            options["temperature"] = prompt.temperature
+        options = {
+            "max_tokens": prompt.max_completion_tokens,
+            **temperature_options(deployment, prompt.temperature),
+        }
         result = await agent.run(prompt.message, options=options)
         reply = getattr(result, "text", None)
         if not isinstance(reply, str) or not reply.strip():
@@ -4495,9 +4493,7 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
                     tools=tools,
                 )
                 deployment = self._resolve_model_deployment(model=None, function_id="api_chat")
-                options = {}
-                if "luna" not in deployment.lower():
-                    options["temperature"] = prompt.temperature
+                options = temperature_options(deployment, prompt.temperature)
                 result = await agent.run(prompt.message, options=options)
         except Exception as exc:
             logger.exception("API chat MCP tool invocation failed")

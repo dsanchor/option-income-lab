@@ -74,7 +74,8 @@ This project uses the **Microsoft Agent Framework** (`agent-framework` package f
 Key components:
 - `agent_framework.Agent` — Agent runner class with `context_providers` support for native Skills
 - `agent_framework.SkillsProvider` — Discovers SKILL.md files and provides progressive disclosure via tools
-- `agent_framework.openai.OpenAIChatCompletionClient` — Chat client for Azure OpenAI and OpenAI-compatible APIs
+- `agent_framework.openai.OpenAIChatClient` — Agent client for Azure OpenAI (Responses API, `store=False`); newer reasoning models only support tools there
+- `agent_framework.openai.OpenAIChatCompletionClient` — Agent client for Gemini's OpenAI-compatible API
 - `backend/src/llm.py` — Provider factory (`azure` / `gemini`) shared by agents and web chat endpoints
 
 Market data is fetched via `yfinance` Python library — overview, technicals, forecast, dividends, and options chains are all retrieved through Yahoo Finance's API. All fetching is driven from Python (`yfinance_data_provider.py`), not by the LLM. The LLM receives pre-fetched data as text and performs analysis only — no tools are given to the agent (except the skill-loading tools injected by SkillsProvider).

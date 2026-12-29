@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -36,9 +37,21 @@ def validate_llm_config(cfg: LlmConfig) -> Optional[str]:
     return None
 
 
+_FIXED_TEMPERATURE_MODELS = re.compile(
+    r"gpt-(5\.[5-9]|[6-9])|(^|-)(luna|sol|terra|astra)($|-)|^o\d", re.IGNORECASE
+)
+
+
+def temperature_options(model: str, temperature: float) -> dict:
+    """Return the temperature option only for models that accept it."""
+    if _FIXED_TEMPERATURE_MODELS.search(model):
+        return {}
+    return {"temperature": temperature}
+
+
 def create_async_chat_client(model: str, cfg: LlmConfig):
     """Create an agent-framework chat client for the configured provider."""
-    from agent_framework.openai import OpenAIChatCompletionClient
+    from agent_framework.openai import OpenAIChatClient, OpenAIChatCompletionClient
 
     if cfg.provider == "gemini":
         return OpenAIChatCompletionClient(
@@ -47,11 +60,25 @@ def create_async_chat_client(model: str, cfg: LlmConfig):
             base_url=GEMINI_OPENAI_BASE_URL,
         )
 
-    return OpenAIChatCompletionClient(
+    class StatelessResponsesClient(OpenAIChatClient):
+        """Responses API client that keeps no server-side conversation state."""
+
+        STORES_BY_DEFAULT = False
+
+        def _inner_get_response(self, *, messages, options, stream=False, **kwargs):
+            return super()._inner_get_response(
+                messages=messages,
+                options={**options, "store": False},
+                stream=stream,
+                **kwargs,
+            )
+
+    # Newer reasoning models only support function tools on the Responses API,
+    # which rejects dated api-versions.
+    return StatelessResponsesClient(
         model=model,
         azure_endpoint=normalize_azure_endpoint(cfg.endpoint or ""),
         api_key=cfg.api_key,
-        api_version=AZURE_OPENAI_API_VERSION,
     )
 
 
@@ -80,13 +107,12 @@ def chat_completion(
     max_completion_tokens: int | None = 2048,
 ) -> str:
     """Run a completion; None leaves the output budget to the provider."""
-    options = {}
+    options = temperature_options(model, temperature)
     if max_completion_tokens is not None:
         options["max_completion_tokens"] = max_completion_tokens
     response = client.chat.completions.create(
         model=model,
         messages=messages,
-        temperature=temperature,
         **options,
     )
     return response.choices[0].message.content
