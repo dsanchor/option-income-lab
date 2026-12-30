@@ -95,6 +95,7 @@ export function RtChartPanel() {
       hide_volume: false,
       hotlist: false,
       interval: "D",
+      range: "12M",
       locale: "en",
       save_image: true,
       style: "1",

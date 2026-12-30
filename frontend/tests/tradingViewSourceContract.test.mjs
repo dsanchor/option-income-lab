@@ -85,6 +85,13 @@ describe("RT Chart studies", () => {
   });
 });
 
+describe("RT Chart initial view", () => {
+  it("uses a one-year range with daily candles", () => {
+    assert.match(rtChartSrc, /interval:\s*"D"/);
+    assert.match(rtChartSrc, /range:\s*"12M"/);
+  });
+});
+
 // ── TVF-1: SymbolDetail type ──────────────────────────────────────────────────
 
 describe("TVF-1: SymbolDetail type includes tradingview_symbol", () => {
