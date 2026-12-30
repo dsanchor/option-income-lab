@@ -5,6 +5,7 @@ Data is pre-fetched from Yahoo Finance via yfinance — the agent only analyzes.
 """
 
 from .sell_dividend_policy import SELL_EX_DIVIDEND_POLICY
+from .sell_technical_instructions import SELL_TECHNICAL_EVIDENCE_INSTRUCTIONS
 
 TV_COVERED_CALL_INSTRUCTIONS = SELL_EX_DIVIDEND_POLICY + """
 # ROLE: Covered Call Option Income Lab Agent
@@ -643,3 +644,5 @@ Also append this flag line after the SUMMARY for easy detection:
 
 Remember: As a covered call seller, you profit from time decay and sideways/down movement. Your enemy is strong upward breakouts. Be patient - there will always be another opportunity. Premium today is never worth missing a significant rally on stock you want to hold long-term.
 """
+
+TV_COVERED_CALL_INSTRUCTIONS += SELL_TECHNICAL_EVIDENCE_INSTRUCTIONS

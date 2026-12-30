@@ -145,12 +145,49 @@ export interface CreatedFrom {
   [k: string]: unknown;
 }
 
+export interface TechnicalEvidence {
+  schema_version: number;
+  source: string;
+  calculated_at: string;
+  bar_date: string | null;
+  bar_status: string;
+  interval: string;
+  price: number | null;
+  rsi: number | null;
+  rsi_previous: number | null;
+  macd: number | null;
+  macd_signal: number | null;
+  macd_previous: number | null;
+  macd_signal_previous: number | null;
+  adx: number | null;
+  plus_di: number | null;
+  minus_di: number | null;
+  sma20: number | null;
+  sma50: number | null;
+  sma200: number | null;
+  bollinger: { mid: number | null; upper: number | null; lower: number | null; position: number | null } | null;
+  volume: { current: number | null; prior_20_mean: number | null; ratio: number | null } | null;
+  levels: {
+    support_20?: number | null;
+    resistance_20?: number | null;
+    method?: string;
+    classic_pivots?: {
+      reference_bar_date: string;
+      pivot: number; s1: number; s2: number; s3: number;
+      r1: number; r2: number; r3: number;
+    };
+  } | null;
+  divergences: { rsi: string; macd: string };
+}
+
 export interface ActivityDoc {
   id?: string;
   symbol?: string;
   agent_type?: string;
   activity?: string;
   reason?: string;
+  technical_analysis?: string | null;
+  technical_evidence?: TechnicalEvidence | null;
   timestamp?: string;
   confidence?: number | string;
   is_alert?: boolean;

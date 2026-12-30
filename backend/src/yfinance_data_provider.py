@@ -17,6 +17,7 @@ import pandas as pd
 from src.greeks_calculator import GreeksCalculator
 from src.options_chain_cache import get_options_chain_cache
 from src.options_math import robust_mid
+from src.sell_technical_evidence import build_sell_technical_evidence
 from src.technicals_calculator import TechnicalsCalculator
 from src.yfinance_fetcher import YFinanceFetcher
 
@@ -268,9 +269,18 @@ class YFinanceDataProvider:
 
         options_chain = await self._build_options_chain(symbol)
 
+        technicals = self._build_technicals(history, info)
+        try:
+            technical_evidence = build_sell_technical_evidence(history, json.loads(technicals))
+            serialized_evidence = json.dumps(technical_evidence, allow_nan=False)
+        except Exception:
+            logger.exception("%s: technical evidence calculation failed", symbol)
+            serialized_evidence = "null"
+
         result = {
             "overview": self._build_overview(info, current_price),
-            "technicals": self._build_technicals(history, info),
+            "technicals": technicals,
+            "sell_technical_evidence": serialized_evidence,
             "forecast": self._build_forecast(info, ticker),
             "dividends": self._build_dividends(info, ticker),
             "options_chain": options_chain,

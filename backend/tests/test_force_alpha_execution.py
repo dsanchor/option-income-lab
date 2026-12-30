@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import sys
 import types
 
@@ -160,6 +161,9 @@ class _SymbolCosmos:
     def get_recent_activities(self, max_entries=5, **kwargs):
         return []
 
+    def get_next_earnings_date(self, symbol):
+        return None
+
     def write_telemetry(self, *args, **kwargs):
         pass
 
@@ -268,6 +272,31 @@ def _run_symbol_agent(runner, cosmos, *, agent_type="covered_call", run_trigger=
             force_alpha=force_alpha,
         )
     )
+
+
+@pytest.mark.parametrize("agent_type", ["covered_call", "cash_secured_put"])
+def test_following_technical_snapshot_is_sent_and_persisted(monkeypatch, agent_type):
+    runner, cosmos, _, state = _symbol_runner_fixture(monkeypatch, activity="WAIT")
+    evidence = {"schema_version": 1, "price": 123.0, "bar_date": "2026-01-02"}
+    data = _valid_market_data()
+    data["sell_technical_evidence"] = json.dumps(evidence)
+    review_context = []
+
+    async def review(**kwargs):
+        review_context.append(kwargs["market_data"])
+        return None
+
+    monkeypatch.setattr(runner, "_run_supervisor_review", review)
+    monkeypatch.setattr(runner, "_run_alpha_review", review)
+    _run(runner.run_symbol_agent(
+        name="Test", instructions="test", symbol="MSFT", exchange="NASDAQ",
+        agent_type=agent_type, cosmos=cosmos, context_provider=_FakeContext(),
+        fetcher=_FakeFetcher(data), force_alpha=True,
+    ))
+    assert cosmos.activities[0]["technical_evidence"] == evidence
+    assert json.dumps(evidence) in state["traces"][0]["user_message"]
+    assert len(review_context) == 2
+    assert all(json.dumps(evidence) in context for context in review_context)
 
 
 def test_case1_calm_wait_force_alpha_false_alpha_not_called(monkeypatch):

@@ -384,6 +384,8 @@ class TechnicalsCalculator:
             signal_col = [c for c in macd_df.columns if "MACDs" in c or "SIGNAL" in c.upper()][0]
             vals["MACD.macd"] = _safe_val(macd_df[macd_col])
             vals["MACD.signal"] = _safe_val(macd_df[signal_col])
+            vals["MACD.macd[1]"] = _safe_val(macd_df[macd_col], -2)
+            vals["MACD.signal[1]"] = _safe_val(macd_df[signal_col], -2)
 
         # Williams %R
         wr = ta.willr(high, low, close, length=14)
@@ -469,6 +471,8 @@ class TechnicalsCalculator:
         macd_line, signal_line = _macd(close, 12, 26, 9)
         vals["MACD.macd"] = _safe_val(macd_line)
         vals["MACD.signal"] = _safe_val(signal_line)
+        vals["MACD.macd[1]"] = _safe_val(macd_line, -2)
+        vals["MACD.signal[1]"] = _safe_val(signal_line, -2)
 
         # Williams %R
         wr = _williams_r(high, low, close, 14)
@@ -539,6 +543,12 @@ class TechnicalsCalculator:
 
         return {
             "price": close,
+            "indicator_details": {
+                key: sym.get(key) for key in (
+                    "RSI[1]", "MACD.signal", "MACD.macd[1]",
+                    "MACD.signal[1]", "ADX+DI", "ADX-DI",
+                )
+            },
             "summary": {
                 "recommendation": {"value": rec_all, "label": _tech_recommendation_label(rec_all)},
                 "buy": total_buy, "sell": total_sell, "neutral": total_neutral,

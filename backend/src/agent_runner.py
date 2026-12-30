@@ -2081,6 +2081,24 @@ Provide your alpha advisor analysis in the JSON format specified above."""
             _volatility_section = f"\n--- VOLATILITY ({symbol}) ---\n{_volatility_block}\n" if _volatility_block else ""
 
             _is_buy_tracker = agent_type == "buy_tracker"
+            _is_following_sell = agent_type in ("covered_call", "cash_secured_put")
+            _technical_evidence = None
+            if _is_following_sell:
+                try:
+                    raw_evidence = data.get("sell_technical_evidence")
+                    _technical_evidence = json.loads(raw_evidence) if isinstance(raw_evidence, str) else raw_evidence
+                    if not isinstance(_technical_evidence, dict):
+                        _technical_evidence = None
+                except (TypeError, ValueError):
+                    _technical_evidence = None
+            _technical_section = (
+                "\n--- TECHNICAL EVIDENCE (daily bars) ---\n"
+                + json.dumps(_technical_evidence, allow_nan=False)
+                + "\n"
+                if _technical_evidence is not None
+                else "\n--- TECHNICAL EVIDENCE ---\nUnavailable; do not infer missing values.\n"
+                if _is_following_sell else ""
+            )
             if _is_buy_tracker:
                 # Buy Tracker is a stock-accumulation agent: it must NOT receive
                 # any options-selling context (category/delta/premium/IV rules,
@@ -2120,6 +2138,7 @@ Category: {(symbol_category or "Balanced").replace("_", " ").title()}
 
 --- TECHNICALS ({symbol}) ---
 {data['technicals']}
+{_technical_section}
 
 --- FORECAST ({symbol}) ---
 {data['forecast']}
@@ -2192,6 +2211,10 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
                     "summary": activity_line,
                     "timestamp": analysis_ts,
                 }
+            if _is_following_sell:
+                activity_payload["technical_evidence"] = _technical_evidence
+                if not isinstance(activity_payload.get("technical_analysis"), str):
+                    activity_payload.pop("technical_analysis", None)
 
             # Buy Tracker has one canonical post-LLM decision. Normalize it
             # before alerting, evaluation, persistence, tracing, or notification.
@@ -2300,6 +2323,9 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
                 alpha_chain_text = self._build_alpha_options_chain(data, agent_type)
                 market_data = self._build_market_data_block(data, symbol, exchange)
                 alpha_market_data = self._build_market_data_block(data, symbol, exchange, options_chain_text=alpha_chain_text)
+                if _technical_section:
+                    market_data += _technical_section
+                    alpha_market_data += _technical_section
 
                 if is_alert:
                     alert_activity = activity_payload.get("activity", "ALERT")

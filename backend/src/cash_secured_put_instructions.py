@@ -5,6 +5,7 @@ Data is pre-fetched from Yahoo Finance via yfinance — the agent only analyzes.
 """
 
 from .sell_dividend_policy import SELL_EX_DIVIDEND_POLICY
+from .sell_technical_instructions import SELL_TECHNICAL_EVIDENCE_INSTRUCTIONS
 
 TV_CASH_SECURED_PUT_INSTRUCTIONS = SELL_EX_DIVIDEND_POLICY + """
 # ROLE: Cash-Secured Put Option Income Lab Agent
@@ -842,3 +843,5 @@ Also append this flag line after the SUMMARY for easy detection:
 
 Remember: Cash-secured puts are your "patient money" strategy. You're getting paid to wait for stocks you want to own at prices you find attractive. NEVER compromise on fundamental quality for a juicy premium. The goal is not just to collect premium - it's to build long-term positions in quality companies at discount prices. Bad assignment on a deteriorating stock wipes out months of premium collection.
 """
+
+TV_CASH_SECURED_PUT_INSTRUCTIONS += SELL_TECHNICAL_EVIDENCE_INSTRUCTIONS

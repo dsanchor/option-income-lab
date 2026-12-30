@@ -3,6 +3,7 @@ import ActivityActions from "@/components/ActivityActions";
 import ApplyRecommendation from "@/components/ApplyRecommendation";
 import RuleEvaluationPanel from "@/components/RuleEvaluationPanel";
 import DualRollPanel from "@/components/DualRollPanel";
+import TechnicalEvidencePanel from "@/components/TechnicalEvidencePanel";
 import type { ActivityDetail, ActivityDoc } from "@/types/activity-detail";
 
 function activityClass(a: string | undefined): string {
@@ -398,6 +399,8 @@ export default function ActivityDetailView({ data }: { data: ActivityDetail }) {
           {a.position_id && <Field label="Position ID"><span className="font-mono">{a.position_id}</span></Field>}
         </div>
       </section>
+
+      <TechnicalEvidencePanel activity={a} />
 
       {/* Contract Selection — only for chain-aware validation */}
       {a.requested_contract && a.selected_contract && <ContractSelectionPanel activity={a} />}
