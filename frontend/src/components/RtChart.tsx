@@ -105,7 +105,7 @@ export function RtChartPanel() {
       backgroundColor: "#191c1f",
       gridColor: "rgba(242, 242, 242, 0.06)",
       watchlist: [],
-      withdateranges: true,
+      withdateranges: false,
       compareSymbols: [],
       studies: [
         "BB@tv-basicstudies",

@@ -86,10 +86,11 @@ describe("RT Chart studies", () => {
 });
 
 describe("RT Chart initial view", () => {
-  it("uses a six-month range with daily candles and a range selector", () => {
+  it("uses a six-month range with daily candles and no range selector", () => {
     assert.match(rtChartSrc, /interval:\s*"D"/);
     assert.match(rtChartSrc, /range:\s*"6M"/);
-    assert.match(rtChartSrc, /withdateranges:\s*true/);
+    assert.match(rtChartSrc, /withdateranges:\s*false/);
+    assert.match(rtChartSrc, /hide_top_toolbar:\s*false/);
   });
 });
 
