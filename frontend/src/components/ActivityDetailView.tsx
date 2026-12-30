@@ -400,7 +400,7 @@ export default function ActivityDetailView({ data }: { data: ActivityDetail }) {
         </div>
       </section>
 
-      <TechnicalEvidencePanel activity={a} />
+      <TechnicalEvidencePanel activity={a} agentType={data.agent_type} />
 
       {/* Contract Selection — only for chain-aware validation */}
       {a.requested_contract && a.selected_contract && <ContractSelectionPanel activity={a} />}
