@@ -606,6 +606,94 @@ def _run_position_monitor(runner, cosmos, fetcher, *, run_trigger="scheduled", f
     )
 
 
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("phase", ["wait", "roll", "roll_with_analysis", "roll_error"])
+def test_monitor_technical_evidence_reaches_agents_and_activity(monkeypatch, option_type, phase):
+    runner, cosmos, _, _ = _monitor_runner_fixture(monkeypatch)
+    for method in ("_run_position_assessment", "_run_roll_management"):
+        monkeypatch.setattr(runner, method, getattr(AgentRunner, method).__get__(runner, AgentRunner))
+    monkeypatch.setattr(runner, "_get_client", lambda *args: object())
+    monkeypatch.setattr(runner, "_get_skills_provider", lambda *args: None)
+    calls = []
+    reviews = []
+
+    class FakeAgent:
+        def __init__(self, *, name, instructions, **kwargs):
+            self.name = name
+            self.instructions = instructions
+
+        async def run(self, prompt):
+            calls.append((self.name, self.instructions, prompt))
+            if self.name.endswith("_roll"):
+                if phase == "roll_error":
+                    raise RuntimeError("roll unavailable")
+                result = {
+                    "activity": "ROLL_OUT", "new_strike": 420,
+                    "new_expiration": "2099-01-16",
+                    "roll_economics": {"buyback_cost": 1.25, "new_premium": 2, "net_credit": .75},
+                    "technical_evidence": {"price": 999},
+                }
+                if phase == "roll_with_analysis":
+                    result["technical_analysis"] = "Roll: resistance near target."
+            else:
+                result = {
+                    "symbol": "MSFT", "underlying_price": 410,
+                    "technical_analysis": "Assessment: support near strike.",
+                    "technical_evidence": {"price": 999},
+                }
+                result.update({"activity": "WAIT"} if phase == "wait" else {"action_needed": "ROLL_OUT"})
+            return types.SimpleNamespace(text=f"```json\n{json.dumps(result)}\n```")
+
+    async def review(**kwargs):
+        reviews.append(copy.deepcopy(kwargs["activity_payload"]))
+
+    monkeypatch.setattr(ar_mod, "Agent", FakeAgent)
+    monkeypatch.setattr(runner, "_run_supervisor_review", review)
+    monkeypatch.setattr(runner, "_run_alpha_review", review)
+    evidence = {"source": "Yahoo Finance", "bar_status": "unknown", "price": 410, "levels": {"support_20": 400}}
+    data = _market_data_for_monitor()
+    data["sell_technical_evidence"] = json.dumps(evidence)
+    _run(runner.run_position_monitor(
+        name="Monitor", symbol="MSFT", exchange="NASDAQ",
+        position={"position_id": "position-1", "type": option_type, "strike": 420, "expiration": EXPIRATION},
+        agent_type=f"open_{option_type}_monitor", cosmos=cosmos,
+        context_provider=_FakeContext(), fetcher=_FakeFetcher(data),
+        assessment_instructions="assessment rules", roll_instructions="roll rules", force_alpha=True,
+    ))
+    activity = cosmos.activities[0]
+    assert activity["technical_evidence"] == evidence
+    expected_analysis = (
+        "Roll: resistance near target." if phase == "roll_with_analysis"
+        else "Assessment: support near strike."
+    )
+    assert activity["technical_analysis"] == expected_analysis
+    assert len(reviews) == 2
+    assert all(review["technical_evidence"] == evidence for review in reviews)
+    assert '"support_20": 400' in calls[0][2]
+    assert "technical_analysis" in calls[0][1]
+    assert "executable buyback" in calls[0][1]
+    if phase != "wait":
+        assert len(calls) == 2
+        assert '"technical_evidence"' in calls[1][2]
+        assert '"support_20": 400' in calls[1][2]
+        assert '"price": 999' not in calls[1][2]
+        assert "technical_analysis" in calls[1][1]
+    if phase == "roll_error":
+        assert activity["activity"] == "CLOSE"
+        assert "roll_agent_error" in activity["risk_flags"]
+
+
+@pytest.mark.parametrize("raw", [None, "not json", '{"rsi": NaN}', []])
+def test_monitor_invalid_technical_evidence_is_unavailable_without_blocking(monkeypatch, raw):
+    runner, cosmos, _, _ = _monitor_runner_fixture(monkeypatch)
+    data = _market_data_for_monitor()
+    data["sell_technical_evidence"] = raw
+    _run_position_monitor(runner, cosmos, _FakeFetcher(data))
+    assert cosmos.activities[0]["activity"] == "WAIT"
+    assert cosmos.activities[0]["technical_evidence"] is None
+    assert "Unavailable" in ar_mod._monitor_technical_evidence(data)[1]
+
+
 def test_case8_incomplete_quote_wait_force_alpha_true_alpha_skipped(monkeypatch):
     """incomplete_quote_wait must win over forcing -- Alpha is never
     called against a quote already known to be incomplete, and the skip

@@ -1,4 +1,4 @@
-SELL_TECHNICAL_EVIDENCE_INSTRUCTIONS = """
+TECHNICAL_EVIDENCE_GUIDANCE = """
 
 ## Technical evidence and output
 
@@ -13,11 +13,26 @@ are present. Divergences compare the last two confirmed five-bar close pivots in
 not proof of a reversal. Do not claim crossovers or volume trends unless the
 provided values support them. Do not infer implied volatility from pivot spreads.
 These instructions supersede earlier claims that missing inputs are available.
+"""
 
+SELL_TECHNICAL_EVIDENCE_INSTRUCTIONS = TECHNICAL_EVIDENCE_GUIDANCE + """
 Add a `technical_analysis` string to the JSON activity for SELL and WAIT.
 Explain trend, momentum, Bollinger position, volume, relevant support/resistance,
 and their implications for this particular strategy using available evidence.
 Mention material missing or uncertain inputs. Do not invent figures, pivots,
 divergences, or data recency. Earnings and all existing trade gates remain
 unchanged.
+"""
+
+MONITOR_TECHNICAL_EVIDENCE_INSTRUCTIONS = TECHNICAL_EVIDENCE_GUIDANCE + """
+Add a `technical_analysis` string to the JSON output for every assessment
+(including an action-needed handoff) and final roll activity. Explain the
+available trend, momentum, Bollinger position, volume and relevant support and
+resistance in relation to the current position and strike. For a short call,
+discuss upside and assignment risk; for a short put, discuss downside and
+assignment risk. For a roll, explain the implications for the proposed strike
+when applicable. Mention material missing or uncertain inputs. Do not invent
+figures, pivots, divergences or data recency. The technical evidence is
+supplementary: existing earnings, assignment, DTE, P&L, executable buyback
+quote, and roll-economics rules and gates remain unchanged.
 """

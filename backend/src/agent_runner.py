@@ -48,6 +48,7 @@ from .rule_evaluator import (
 from .category_params import normalize_category
 from .ex_dividend_diagnostic import build_ex_dividend_evidence
 from .dual_roll import build_roll_alternatives, build_roll_pair_context, roll_source_available, scope_alpha_review, scope_supervisor_review
+from .sell_technical_instructions import MONITOR_TECHNICAL_EVIDENCE_INSTRUCTIONS
 
 # Canonical timestamp format — used for ALL activity and alert log entries.
 # ISO 8601 with UTC indicator to avoid timezone ambiguity.
@@ -99,6 +100,19 @@ _console_handler.setLevel(logging.INFO)
 _console_handler.setFormatter(_fmt)
 
 logger.addHandler(_console_handler)
+
+
+def _monitor_technical_evidence(data: dict) -> tuple[dict | None, str]:
+    """Return a JSON-safe source snapshot and its assessment prompt section."""
+    try:
+        raw = data.get("sell_technical_evidence")
+        evidence = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(evidence, dict):
+            raise TypeError("Technical evidence is not an object")
+        serialized = json.dumps(evidence, allow_nan=False)
+    except (TypeError, ValueError):
+        return None, "\n--- TECHNICAL EVIDENCE ---\nUnavailable; do not infer missing values.\n"
+    return json.loads(serialized), f"\n--- TECHNICAL EVIDENCE (daily bars) ---\n{serialized}\n"
 
 
 class _FinancialNewsMCPTool(MCPStreamableHTTPTool):
@@ -2631,6 +2645,8 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
 {health_metrics}
 
 """
+        _, technical_section = _monitor_technical_evidence(data)
+        instructions = (instructions or "") + MONITOR_TECHNICAL_EVIDENCE_INSTRUCTIONS
         message = f"""Analyze open {position_type} position for {symbol}:
 - Current strike: ${strike}
 - Current expiration: {expiration}
@@ -2646,6 +2662,7 @@ All market data has been pre-fetched above. Do NOT use any browser tools — ana
 
 --- TECHNICALS ({symbol}) ---
 {data['technicals']}
+{technical_section}
 
 --- FORECAST ({symbol}) ---
 {data['forecast']}
@@ -2738,6 +2755,7 @@ Analyze the position risk and output your response in the required JSON format. 
         the assessment phase that preceded it.
         """
         phase1_text = json.dumps(handoff_json, indent=2)
+        roll_instructions = (roll_instructions or "") + MONITOR_TECHNICAL_EVIDENCE_INSTRUCTIONS
 
         message = f"""POSITION ASSESSMENT RESULT:
 {phase1_text}
@@ -2976,6 +2994,7 @@ Output your activity in the required JSON format. Use the timestamp above in you
             )
 
             data = await fetcher.fetch_all(symbol, force_refresh=True)
+            technical_evidence, _ = _monitor_technical_evidence(data)
             # Extract premium_received from position source
             _source = position.get("source") or {}
             _premium_received = None
@@ -3138,6 +3157,12 @@ Output your activity in the required JSON format. Use the timestamp above in you
                     for identity_field, identity_value in authoritative_identity.items():
                         if identity_value is not None:
                             phase_payload[identity_field] = identity_value
+            assessment_analysis = (
+                (handoff_json or activity_json or {}).get("technical_analysis")
+            )
+            if handoff_json is not None:
+                # The snapshot is source-authored, not model-authored.
+                handoff_json["technical_evidence"] = technical_evidence
             # Tracks the trace id of whichever phase produced the FINAL
             # activity payload this cycle, for Supervisor/Alpha's
             # parent_trace_id -- reassigned to the roll phase's trace id
@@ -3418,6 +3443,15 @@ Output your activity in the required JSON format. Use the timestamp above in you
                     "summary": activity_line,
                     "timestamp": analysis_ts,
                 }
+            activity_payload["technical_evidence"] = technical_evidence
+            if (
+                not isinstance(activity_payload.get("technical_analysis"), str)
+                or not activity_payload["technical_analysis"].strip()
+            ):
+                if isinstance(assessment_analysis, str) and assessment_analysis.strip():
+                    activity_payload["technical_analysis"] = assessment_analysis
+                else:
+                    activity_payload.pop("technical_analysis", None)
             activity_payload["position_id"] = position_id
             for identity_field in (
                 "option_type", "strike", "expiration", "account_id",
