@@ -70,6 +70,21 @@ const screenerSrc = readFileSync(
   join(root, "src/components/DgiScreenerView.tsx"), "utf8"
 );
 
+describe("RT Chart studies", () => {
+  it("includes Bollinger Bands alongside the existing studies", () => {
+    const studies = rtChartSrc.match(/studies:\s*\[([\s\S]*?)\]/)?.[1];
+    assert.ok(studies, "RT Chart must configure TradingView studies");
+    for (const study of [
+      "BB@tv-basicstudies",
+      "STD;Divergence%1Indicator",
+      "STD;Average%1Directional%1Index",
+      "STD;MACD",
+    ]) {
+      assert.ok(studies.includes(`"${study}"`), `Missing study: ${study}`);
+    }
+  });
+});
+
 // ── TVF-1: SymbolDetail type ──────────────────────────────────────────────────
 
 describe("TVF-1: SymbolDetail type includes tradingview_symbol", () => {

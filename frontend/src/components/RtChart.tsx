@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /**
- * Toggleable live TradingView advanced chart (daily, MACD/ADX/Divergence studies).
+ * Toggleable live TradingView advanced chart (daily, Bollinger Bands/MACD/ADX/Divergence studies).
  * Mirrors the legacy "RT Chart" toolbar toggle.
  *
  * Accepts the backend-resolved `tvSymbol` in hyphen format (e.g. "NYSE-ABBV",
@@ -56,7 +56,7 @@ export function RtChartButton() {
           ? "border-accent-blue/40 bg-accent-blue/10 text-accent-blue"
           : "border-border bg-bg-input text-text-muted hover:text-text"
       }`}
-      title="Toggle a live TradingView chart (daily, with MACD, ADX and Divergence studies)."
+      title="Toggle a live TradingView chart (daily, with Bollinger Bands, MACD, ADX and Divergence studies)."
     >
       <span>📉</span> RT Chart
     </button>
@@ -107,6 +107,7 @@ export function RtChartPanel() {
       withdateranges: false,
       compareSymbols: [],
       studies: [
+        "BB@tv-basicstudies",
         "STD;Divergence%1Indicator",
         "STD;Average%1Directional%1Index",
         "STD;MACD",
