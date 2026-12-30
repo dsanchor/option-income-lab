@@ -95,7 +95,7 @@ export function RtChartPanel() {
       hide_volume: false,
       hotlist: false,
       interval: "D",
-      range: "12M",
+      range: "6M",
       locale: "en",
       save_image: true,
       style: "1",
@@ -105,7 +105,7 @@ export function RtChartPanel() {
       backgroundColor: "#191c1f",
       gridColor: "rgba(242, 242, 242, 0.06)",
       watchlist: [],
-      withdateranges: false,
+      withdateranges: true,
       compareSymbols: [],
       studies: [
         "BB@tv-basicstudies",
