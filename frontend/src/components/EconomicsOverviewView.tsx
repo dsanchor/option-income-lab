@@ -19,6 +19,7 @@ import MultiSelect from "@/components/MultiSelect";
 import Reveal from "@/components/Reveal";
 import StatCard from "@/components/StatCard";
 import { getAccountName } from "@/lib/accountDisplay";
+import { yearOptions as getYearOptions } from "@/lib/yearOptions";
 import { averageCompletedMonthsExcludingZero, averageLastNExcludingZero } from "@/lib/format";
 import { listAccounts } from "@/lib/portfolio-api";
 import type { BrokerAccount } from "@/types/portfolio";
@@ -868,7 +869,7 @@ export default function EconomicsOverviewView() {
     return () => window.clearTimeout(timeoutId);
   }, [fetchData]);
 
-  const yearOptions = data?.filters.years ?? [];
+  const yearOptions = getYearOptions(data?.filters.years ?? [], year);
   const symbolOptions = (data?.filters.symbols ?? []).map((symbol) => ({ value: symbol, label: symbol }));
   const accountOptions = useMemo(() => buildAccountOptions(accounts, accountIds), [accountIds, accounts]);
   const coverage = data?.summary.options_coverage;

@@ -7,6 +7,7 @@ import Reveal from "@/components/Reveal";
 import StatCard from "@/components/StatCard";
 import AccountBadge from "@/components/AccountBadge";
 import { getAccountName } from "@/lib/accountDisplay";
+import { yearOptions as getYearOptions } from "@/lib/yearOptions";
 import { listAccounts } from "@/lib/portfolio-api";
 import { averageCompletedMonthsExcludingZero, averageLastNExcludingZero } from "@/lib/format";
 import type { BrokerAccount } from "@/types/portfolio";
@@ -1095,7 +1096,7 @@ export default function DividendsView() {
     return () => window.clearTimeout(timeoutId);
   }, [fetchData]);
 
-  const yearOptions = data?.filters.years ?? [];
+  const yearOptions = getYearOptions(data?.filters.years ?? [], year);
   const symbolOptions = (data?.filters.symbols ?? []).map((symbol) => ({ value: symbol, label: symbol }));
   const accountOptions = (data?.filters.account_ids ?? []).map((accountId) => ({
     value: accountId,

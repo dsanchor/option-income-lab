@@ -26,6 +26,7 @@ import {
 import Reveal from "@/components/Reveal";
 import StatCard from "@/components/StatCard";
 import { getAccountName } from "@/lib/accountDisplay";
+import { yearOptions as getYearOptions } from "@/lib/yearOptions";
 import { averageCompletedMonthsExcludingZero, averageLastNExcludingZero } from "@/lib/format";
 import { getMovements, listAccounts } from "@/lib/portfolio-api";
 import MovementDetailDialog from "@/components/MovementDetailDialog";
@@ -1006,7 +1007,7 @@ export default function EconomicsView({
     return () => window.clearTimeout(timeoutId);
   }, [fetchData]);
 
-  const yearOptions = data?.filters.years ?? [];
+  const yearOptions = getYearOptions(data?.filters.years ?? [], year);
   const symbolOptions = (data?.filters.symbols ?? []).map((symbol) => ({ value: symbol, label: symbol }));
   const accountOptions = useMemo(() => buildAccountOptions(accounts, accountIds), [accountIds, accounts]);
   const coverage = data?.summary.coverage;
